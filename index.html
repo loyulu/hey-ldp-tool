@@ -39,14 +39,16 @@
     const { useState, useEffect, useMemo, useRef } = React;
 
     // =========================================================================
-    // 1. 系統設定區（可依需求微調分類選項與預設試算表 CSV 網址）
+    // 1. 系統設定區（支援任意 Google 試算表共用連結 + Apps Script 雲端團隊存檔 API）
     // =========================================================================
-    const DEFAULT_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQ16EDtDzX93TIMwSMcpNcUmgrSHqG3MozPuDKn-u-_n5PuUEL4JdQhVTLat_uLEjukb7glfDJ4Y27M/pub?gid=594527243&single=true&output=csv';
+    const DEFAULT_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1BhoCALKeNXQ_kCTgR3HBwgXd9jlJcD6xZnmQzSJqZEo/edit?gid=594527243#gid=594527243';
+    const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/a/macros/heybaker.com/s/AKfycbwR6osNLya5AFFxO5YDlwudLwn4D7eDISHKnDTJNYhlyzYo_m-DrYT2XLF9ivDia-huIw/exec';
 
     const TAG1_OPTIONS = [
-      { label: '職人教學', desc: '老師魅力、配方比例、深度知識' },
-      { label: '生活體驗', desc: '零門檻、下班放鬆、生活感' },
-      { label: '實作技術', desc: '操作技巧、接單量產' }
+      { label: '新手體驗', desc: '零門檻、下班放鬆、生活療癒感' },
+      { label: '實作成品', desc: '做出吸睛作品、接單量產與豐富品項' },
+      { label: '專家知識', desc: '底層原理、配方比例、系統化深度教學' },
+      { label: '老師IP', desc: '主廚個人魅力、名店品牌光環' }
     ];
 
     const TAG2_OPTIONS = [
@@ -57,11 +59,20 @@
       { label: '鮮明', desc: '跳色、視覺張力' }
     ];
 
-    // 舊標籤自動相容映射（確保若試算表尚未發布新版，舊標籤也能無縫對應）
+    const LIGHTING_OPTIONS = [
+      { label: '陽光強烈', desc: '明暗光影對比鮮明、自然日光感、立體通透' },
+      { label: '溫暖明亮', desc: '柔和漫射光、溫潤暖色調、親切無壓迫感' },
+      { label: '專業暗調', desc: '深色背景控光、重點聚光燈、質感高級氛圍' }
+    ];
+
+    // 舊標籤自動相容映射
     const LEGACY_TAG_MAP = {
-      '新手療癒體驗': '生活體驗',
-      '專業職人配方': '職人教學',
-      '商業實戰變現': '實作技術',
+      '新手療癒體驗': '新手體驗',
+      '生活體驗': '新手體驗',
+      '商業實戰變現': '實作成品',
+      '實作技術': '實作成品',
+      '專業職人配方': '專家知識',
+      '職人教學': '專家知識',
       '明亮溫馨': '溫暖',
       '質感輕奢': '細膩',
       '專業權威': '沉穩',
@@ -71,36 +82,66 @@
 
     const normalizeTag = (val) => {
       if (!val) return '';
-      const trimmed = val.trim();
-      return LEGACY_TAG_MAP[trimmed] || trimmed;
+      const cleaned = val.replace(/\u3000/g, ' ').trim().replace(/ip/i, 'IP');
+      return LEGACY_TAG_MAP[cleaned] || cleaned;
     };
 
-    // 內建 V4 資料庫備援（確保離線或初次開啟時立即有 24 筆完整案例可用）
+    // 智慧網址轉換器
+    const buildCsvEndpoints = (rawUrl) => {
+      const url = (rawUrl || '').trim();
+      if (!url) return [];
+      const endpoints = [];
+
+      const docMatch = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+      const gidMatch = url.match(/[?&#]gid=([0-9]+)/);
+      const gid = gidMatch ? gidMatch[1] : '0';
+
+      if (docMatch && docMatch[1] !== 'e') {
+        const docId = docMatch[1];
+        endpoints.push(`https://docs.google.com/spreadsheets/d/${docId}/gviz/tq?tqx=out:csv&gid=${gid}`);
+        endpoints.push(`https://docs.google.com/spreadsheets/d/${docId}/export?format=csv&gid=${gid}`);
+      }
+
+      if (url.includes('/spreadsheets/d/e/')) {
+        let pubCsv = url.replace(/\/pubhtml.*$/, '/pub?output=csv');
+        if (!pubCsv.includes('output=csv')) {
+          pubCsv += (pubCsv.includes('?') ? '&' : '?') + 'output=csv';
+        }
+        endpoints.push(pubCsv);
+      }
+
+      if (!endpoints.includes(url)) {
+        endpoints.push(url);
+      }
+      return endpoints;
+    };
+
+    // 內建 24 筆最新對齊試算表備援資料庫
     const DEFAULT_COURSES = [
-      { id: '1', platform: 'Heymaster', title: '【線上課程】日本主廚的夾心餅乾｜用14種常溫夾心驚喜 x 2款獨家研發餅殼，做出人氣伴手禮｜佐山真衣老師', tags: ['生活體驗', '溫暖'], url: 'https://heyheymaster.com/courses/room-temperature-filling-sandwich-cookies-online-course', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/d40d3b8f-930b-4e8c-8f12-ba31ad9397af/c36800a6-cc75-45ee-b0d5-682d5be7b300.jpg' },
-      { id: '2', platform: 'Heymaster', title: 'MYRA達克瓦茲風味學｜滿分餅殼Ｘ18款獨創內餡：紅烏龍橙花乳酪、酒鬼系列、德腸起司...｜MYRA老師', tags: ['職人教學', '細膩'], url: 'https://heyheymaster.com/courses/myra-dacquoise', image: 'https://s.teachifycdn.com/image/width=750,quality=80,format=webp/course/cover_photo/6d5ca5a2-3dfb-4595-ab4a-8a6bc1111713/d84f59a6-19d1-44f3-b093-c12c63e3f12a.jpg' },
-      { id: '3', platform: 'Heymaster', title: '異國早午餐自由搭：南洋咖哩、客家鹹豬肉、伯爵茶舒芙蕾＋5 大類延伸配菜，組合起來更豐富', tags: ['生活體驗', '溫暖'], url: 'https://heyheymaster.com/courses/mook-exotic-brunch', image: 'https://s.teachifycdn.com/image/width=750,quality=80,format=webp/course/cover_photo/1d7dc8f3-85d4-4e12-83f9-db0f1b381af5/274b4f84-35d5-42ff-9097-0304da800aba.jpg' },
-      { id: '4', platform: 'Heymaster', title: '烘焙創業全方位實戰課｜黃金創業公式Ｘ烘焙爆品邏輯，帶你穩定獲利｜女子麥面包 王喬纕老師', tags: ['實作技術', '沉穩'], url: 'https://heyheymaster.com/courses/baking-business-course-womenbread', image: 'https://s.teachifycdn.com/image/width=750,quality=80,format=webp/course/cover_photo/ea14cf15-657d-401b-986b-042c7f4d6e3d/590f8029-6c54-446a-847b-c5164d0ecad7.jpg' },
-      { id: '5', platform: '知識衛星', title: '編織你的冬日韓系風格｜簡單打造 10 款穿搭單品', tags: ['生活體驗', '溫暖'], url: 'https://sat.cool/course/220', image: 'https://files.sat.cool/course/1791902414_%E9%9F%93%E5%9C%8B%E6%A3%92%E9%87%9D_%E4%B8%BB%E8%A6%96%E8%A6%BA_%E8%AA%B2%E7%A8%8B%E5%8D%A1_872x480.jpg' },
-      { id: '6', platform: '知識衛星', title: '0 失誤低脂甜點實驗室｜打造不甜、不膩、無負擔的美好心意', tags: ['生活體驗', '細膩'], url: 'https://sat.cool/course/163', image: 'https://sat-knowledge.imgix.net/course/1765362096_%E5%B0%8F%E6%AF%94%E5%88%A9_%E4%B8%BB%E8%A6%96%E8%A6%BA_%E7%AB%99%E5%85%A7%E8%AA%B2%E7%A8%8B%E5%8D%A1_872x480-2.jpg?fit=crop&auto=format&ar=16:9&w=520' },
-      { id: '7', platform: 'Pressplay', title: '小資本也能開始的韓貨品味變現課：花花帶你無痛開啟副業，打造一眼被記住的商業思維課程', tags: ['實作技術', '細膩'], url: 'https://www.pressplay.cc/project/BD90F4ADF8C91FB4352B3FB6B6FFAE91/about', image: 'https://static.pressplay.cc/static/uploads/enh_kv/res/project/BD90F4ADF8C91FB4352B3FB6B6FFAE91/f6a299c8733786517079e38fa3aa9746_resized.jpg' },
-      { id: '8', platform: 'Pressplay', title: '手搖甜點學｜10款精品茶點╳ 茶風味萬用公式', tags: ['職人教學', '細膩'], url: 'https://www.pressplay.cc/project/5590C5479D53BCF7F04D60CEBF43CBAB/about', image: 'https://static.pressplay.cc/static/uploads/enh_kv/res/project/5590C5479D53BCF7F04D60CEBF43CBAB/d642626897e8da192691ed1c02c015ec_resized.jpg' },
-      { id: '9', platform: 'Heymaster', title: '【線上課程】跟著四季水果做甜點｜水果黃金處理法則Ｘ打造13款果香甜點｜Ivy 主廚', tags: ['職人教學', '細膩'], url: 'https://heyheymaster.com/courses/seasonal-fruit-desserts', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/6d7816e3-5966-4457-81d0-edefb775a676/4e97e85c-a98d-4889-8753-8da013ee4226.jpg' },
-      { id: '10', platform: 'Heymaster', title: '【線上課程】歐式麵包全方位實戰課｜低糖低油Ｘ無糖無油，出爐16款好吃又好賣的歐包｜女子麥面包 王喬纕老師', tags: ['實作技術', '溫暖'], url: 'https://heyheymaster.com/courses/artisan-bread-course-womenbread', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/dd612ef6-1181-4c62-bccf-58dde8d654fa/f194ce1f-c3bc-46fc-a825-ca2cc68839bd.jpg' },
-      { id: '11', platform: 'Heymaster', title: '【線上課程】林庚辰的磅蛋糕專修｜重整邏輯＋技法實戰養成，用磅蛋糕拆解常溫烘焙核心｜林庚辰老師', tags: ['職人教學', '沉穩'], url: 'https://heyheymaster.com/courses/pound-cake-masterclass-with-chef-lin', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/ced5bee8-5800-4a4d-aede-2319049281d7/a9fe4939-de8b-4ffe-ae4d-18497f6d8560.jpg' },
-      { id: '12', platform: 'Heymaster', title: '【線上課程】烤出完美荷蘭千層蛋糕｜經典Ｘ乳酪Ｘ慕斯，職人教你14款夢幻新風味｜王澤老師', tags: ['職人教學', '溫暖'], url: 'https://heyheymaster.com/courses/dutch-layer-cake-online-course', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/f5f5e54b-5972-406e-954b-510ca1ab57ab/30e2d5f2-1d25-4ef1-8ecd-1c99dfbcf5d9.jpg' },
-      { id: '13', platform: 'Heymaster', title: '【線上課程】歡迎來到司康小売所：鐵觀音奶蓋、太妃海鹽、創意蛋塔、菠蘿司康...從第一顆司康就成功！', tags: ['生活體驗', '溫暖'], url: 'https://heyheymaster.com/courses/tutukakiscone', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/a7a43569-65f2-4e87-97c4-49ec84b31d4d/4f9413e9-81ab-4df7-b086-262bab6861fa.jpg' },
-      { id: '14', platform: 'Heymaster', title: '【線上課程】何爺爺的百變餃子｜天然五色水餃、爆汁小籠湯包、四喜燒賣...15款老饕級美味！｜何金源老師', tags: ['職人教學', '鮮明'], url: 'https://heyheymaster.com/courses/versatiledumplings', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/9876c902-2514-4341-a6c0-fb25d8177a19/0cdb75de-9172-42fd-a962-ad201d0104d8.jpg' },
-      { id: '15', platform: 'Heymaster', title: '【第 1 集】手工冰淇淋風味之旅｜18球義式Ｘ法式Ｘ雪酪冰淇淋品味地圖｜邊境法式點心坊 Jason老師', tags: ['生活體驗', '活潑'], url: 'https://heyheymaster.com/courses/handcrafted-ice-cream-journey', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/f1500c47-badf-450e-bf20-2b9911c7d948/f77cdec7-3278-4279-92d5-458e4df28af1.jpg' },
-      { id: '16', platform: 'Heymaster', title: '【線上課程】百變鹽可頌物語｜17 款店家激推風味Ｘ營業級萬用麵團Ｘ實用技巧大公開｜阿米麵包 阿明師', tags: ['生活體驗', '活潑'], url: 'https://heyheymaster.com/courses/versatile-sea-salt-butter-roll', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/bf221e29-4a76-4c05-9ec2-90c9e8c405bd/8df3f22e-230f-470b-a57f-05dd9c94621e.jpg' },
-      { id: '17', platform: 'Heymaster', title: '【線上課程】歡迎光臨韓式貝果店！手作15款韓系X美式貝果：韭菜乳酪、焦糖布蕾、川味麻辣燙…｜詹玠倫老師', tags: ['生活體驗', '鮮明'], url: 'https://heyheymaster.com/courses/welcome-to-the-korean-bagel-shop', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/53ffebc6-6eff-4290-a6ac-02ecd217392c/7ea5a8d5-25d1-47f7-a39c-341d0de297df.jpg' },
-      { id: '18', platform: 'Heymaster', title: '【線上課程】造型蛋糕萬用公式：18種核心技法＋45款練習圖鑑＋經營秘笈 = 接單成功！｜Someday有一天甜點工作室 阿瑋老師', tags: ['生活體驗', '活潑'], url: 'https://heyheymaster.com/courses/styling-cake-someday', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/a433efae-2143-4f63-814a-bfb1e3e36653/95e44804-20c3-433a-aee4-b4705b9a5233.jpg' },
-      { id: '19', platform: 'Heymaster', title: '【全新主題】一起把饅頭變可愛｜６款銀絲卷Ｘ漢堡饅頭，萌度滿分上桌！', tags: ['生活體驗', '活潑'], url: 'https://heyheymaster.com/courses/cute-steamed-buns-online-course-extras', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/ba912353-70ae-4215-bfaa-d9f45e407ad0/27e7a039-149c-4b87-8a71-a7f5942c7488.jpg' },
-      { id: '20', platform: 'Heymaster', title: '【線上課程】韓式馬卡龍的繽紛派對｜掌握打發、調色與裝飾技巧，做出 8 款可愛造型餅殼Ｘ15 種創意厚餡｜ZZY Dessert 小邊老師', tags: ['生活體驗', '活潑'], url: 'https://heyheymaster.com/courses/korean-macaron-by-zzy-desert', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/ded18626-2599-4b41-9d84-f62c461aa352/d331dec0-e15d-4ed5-b7d2-d200f4e18f4c.jpg' },
-      { id: '21', platform: 'Heymaster', title: '【線上課程】中式餅的鹹甜交鋒：10款茶香餅、歲月酥、滷肉餅...飄香上桌！鹹香到輕盈甜感一次滿足｜女子麥面包 王喬纕老師', tags: ['職人教學', '鮮明'], url: 'https://heyheymaster.com/courses/sweet-savory-pastries-by-womenbread', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/9618aa00-e4c3-49cb-93b3-af34b3e93bd8/3d187088-5e07-4bb4-9195-8bc066e5988d.jpg' },
-      { id: '22', platform: 'Heymaster', title: '【線上課程】從紐約來的起司蛋糕！解秘名店配方，玩變11種爆款起司蛋糕｜ChizUP! 美式濃郁起司蛋糕', tags: ['職人教學', '鮮明'], url: 'https://heyheymaster.com/courses/chizup-cheesecake-from-ny', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/a3c57a04-a88c-47c9-b5f0-5c6b579f12c7/d128296a-ac5f-4831-b3c4-d335740fcf07.jpg' },
-      { id: '23', platform: '知識衛星', title: '【Vincent 余鎮文線上課程】商業解碼創造你的認知Alpha｜從投資視角看穿全局，建立決策優勢', tags: ['實作技術', '沉穩'], url: 'https://sat.cool/course/222', image: 'https://files.sat.cool/course/1792149228_%E8%AA%B2%E7%A8%8B%E5%8D%A1_872x480.jpg' },
-      { id: '24', platform: '知識衛星', title: '【吳吉珠 오길주線上課程】韓系氛圍彩妝提案｜解鎖韓妝清透高級感公式', tags: ['職人教學', '細膩'], url: 'https://sat.cool/course/145', image: 'https://files.sat.cool/course/1752493412_%E5%B0%81%E9%9D%A2_872x480-100.jpg' }
+      { id: '1', platform: 'Heymaster', title: '【線上課程】日本主廚的夾心餅乾｜用14種常溫夾心驚喜 x 2款獨家研發餅殼，做出人氣伴手禮｜佐山真衣老師 ｜找課程 Heymaster', tags: ['新手體驗', '細膩'], url: 'https://heyheymaster.com/courses/room-temperature-filling-sandwich-cookies-online-course', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/d40d3b8f-930b-4e8c-8f12-ba31ad9397af/c36800a6-cc75-45ee-b0d5-682d5be7b300.jpg' },
+      { id: '2', platform: 'Heymaster', title: 'MYRA達克瓦茲風味學｜滿分餅殼Ｘ18款獨創內餡：紅烏龍橙花乳酪、酒鬼系列、德腸起司...｜MYRA老師', tags: ['專家知識', '細膩'], url: 'https://heyheymaster.com/courses/myra-dacquoise', image: 'https://s.teachifycdn.com/image/width=750,quality=80,format=webp/course/cover_photo/6d5ca5a2-3dfb-4595-ab4a-8a6bc1111713/d84f59a6-19d1-44f3-b093-c12c63e3f12a.jpg' },
+      { id: '3', platform: 'Heymaster', title: '異國早午餐自由搭：南洋咖哩、客家鹹豬肉、伯爵茶舒芙蕾＋5 大類延伸配菜，組合起來更豐富', tags: ['實作成品', '溫暖'], url: 'https://heyheymaster.com/courses/mook-exotic-brunch', image: 'https://s.teachifycdn.com/image/width=750,quality=80,format=webp/course/cover_photo/1d7dc8f3-85d4-4e12-83f9-db0f1b381af5/274b4f84-35d5-42ff-9097-0304da800aba.jpg' },
+      { id: '4', platform: 'Heymaster', title: '烘焙創業全方位實戰課｜黃金創業公式Ｘ烘焙爆品邏輯，帶你穩定獲利｜女子麥面包 王喬纕老師', tags: ['專家知識', '沉穩'], url: 'https://heyheymaster.com/courses/baking-business-course-womenbread', image: 'https://s.teachifycdn.com/image/width=750,quality=80,format=webp/course/cover_photo/ea14cf15-657d-401b-986b-042c7f4d6e3d/590f8029-6c54-446a-847b-c5164d0ecad7.jpg' },
+      { id: '5', platform: '知識衛星', title: '編織你的冬日韓系風格｜簡單打造 10 款穿搭單品', tags: ['實作成品', '溫暖'], url: 'https://sat.cool/course/220', image: 'https://files.sat.cool/course/1791902414_%E9%9F%93%E5%9C%8B%E6%A3%92%E9%87%9D_%E4%B8%BB%E8%A6%96%E8%A6%BA_%E8%AA%B2%E7%A8%8B%E5%8D%A1_872x480.jpg' },
+      { id: '6', platform: '知識衛星', title: '0 失誤低脂甜點實驗室｜打造不甜、不膩、無負擔的美好心意', tags: ['新手體驗', '細膩'], url: 'https://sat.cool/course/163', image: 'https://sat-knowledge.imgix.net/course/1765362096_%E5%B0%8F%E6%AF%94%E5%88%A9_%E4%B8%BB%E8%A6%96%E8%A6%BA_%E7%AB%99%E5%85%A7%E8%AA%B2%E7%A8%8B%E5%8D%A1_872x480-2.jpg?fit=crop&auto=format&ar=16:9&w=520' },
+      { id: '7', platform: 'Pressplay', title: '小資本也能開始的韓貨品味變現課：花花帶你無痛開啟副業，打造一眼被記住的 | 商業思維課程 - PressPlay Academy', tags: ['專家知識', '沉穩'], url: 'https://www.pressplay.cc/project/BD90F4ADF8C91FB4352B3FB6B6FFAE91/about', image: 'https://static.pressplay.cc/static/uploads/enh_kv/res/project/BD90F4ADF8C91FB4352B3FB6B6FFAE91/f6a299c8733786517079e38fa3aa9746_resized.jpg' },
+      { id: '8', platform: 'Pressplay', title: '手搖甜點學｜10款精品茶點╳ 茶風味萬用公式 | 甜點課程 - PressPlay Academy', tags: ['新手體驗', '細膩'], url: 'https://www.pressplay.cc/project/5590C5479D53BCF7F04D60CEBF43CBAB/about', image: 'https://static.pressplay.cc/static/uploads/enh_kv/res/project/5590C5479D53BCF7F04D60CEBF43CBAB/d642626897e8da192691ed1c02c015ec_resized.jpg' },
+      { id: '9', platform: 'Heymaster', title: '【線上課程】跟著四季水果做甜點｜水果黃金處理法則Ｘ打造13款果香甜點｜Ivy 主廚 X 找課程 Heymaster', tags: ['實作成品', '細膩'], url: 'https://heyheymaster.com/courses/seasonal-fruit-desserts', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/6d7816e3-5966-4457-81d0-edefb775a676/4e97e85c-a98d-4889-8753-8da013ee4226.jpg' },
+      { id: '10', platform: 'Heymaster', title: '【線上課程】歐式麵包全方位實戰課｜低糖低油Ｘ無糖無油，出爐16款好吃又好賣的歐包｜女子麥面包 王喬纕老師 x 找課程 Heymaster', tags: ['實作成品', '溫暖'], url: 'https://heyheymaster.com/courses/artisan-bread-course-womenbread', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/dd612ef6-1181-4c62-bccf-58dde8d654fa/f194ce1f-c3bc-46fc-a825-ca2cc68839bd.jpg' },
+      { id: '11', platform: 'Heymaster', title: '【線上課程】林庚辰的磅蛋糕專修｜重整邏輯＋技法實戰養成，用磅蛋糕拆解常溫烘焙核心｜林庚辰老師', tags: ['老師IP', '沉穩'], url: 'https://heyheymaster.com/courses/pound-cake-masterclass-with-chef-lin', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/ced5bee8-5800-4a4d-aede-2319049281d7/a9fe4939-de8b-4ffe-ae4d-18497f6d8560.jpg' },
+      { id: '12', platform: 'Heymaster', title: '【線上課程】烤出完美荷蘭千層蛋糕｜經典Ｘ乳酪Ｘ慕斯，職人教你14款夢幻新風味｜王澤老師｜找課程 Heymaster', tags: ['新手體驗', '細膩'], url: 'https://heyheymaster.com/courses/dutch-layer-cake-online-course', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/f5f5e54b-5972-406e-954b-510ca1ab57ab/30e2d5f2-1d25-4ef1-8ecd-1c99dfbcf5d9.jpg' },
+      { id: '13', platform: 'Heymaster', title: '【線上課程】歡迎來到司康小売所：鐵觀音奶蓋、太妃海鹽、創意蛋塔、菠蘿司康...從第一顆司康就成功！X 找課程 Heymaster', tags: ['新手體驗', '溫暖'], url: 'https://heyheymaster.com/courses/tutukakiscone', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/a7a43569-65f2-4e87-97c4-49ec84b31d4d/4f9413e9-81ab-4df7-b086-262bab6861fa.jpg' },
+      { id: '14', platform: 'Heymaster', title: '【線上課程】何爺爺的百變餃子｜天然五色水餃、爆汁小籠湯包、四喜燒賣...15款老饕級美味！｜何金源老師 X 找課程 Heymaster', tags: ['老師IP', '鮮明'], url: 'https://heyheymaster.com/courses/versatiledumplings', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/9876c902-2514-4341-a6c0-fb25d8177a19/0cdb75de-9172-42fd-a962-ad201d0104d8.jpg' },
+      { id: '15', platform: 'Heymaster', title: '【第 1 集】手工冰淇淋風味之旅｜18球義式Ｘ法式Ｘ雪酪冰淇淋品味地圖｜邊境法式點心坊 Jason老師', tags: ['實作成品', '活潑'], url: 'https://heyheymaster.com/courses/handcrafted-ice-cream-journey', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/f1500c47-badf-450e-bf20-2b9911c7d948/f77cdec7-3278-4279-92d5-458e4df28af1.jpg' },
+      { id: '16', platform: 'Heymaster', title: '【線上課程】百變鹽可頌物語｜17 款店家激推風味Ｘ營業級萬用麵團Ｘ實用技巧大公開｜阿米麵包 阿明師｜找課程 HeyMaster', tags: ['新手體驗', '活潑'], url: 'https://heyheymaster.com/courses/versatile-sea-salt-butter-roll', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/bf221e29-4a76-4c05-9ec2-90c9e8c405bd/8df3f22e-230f-470b-a57f-05dd9c94621e.jpg' },
+      { id: '17', platform: 'Heymaster', title: '【線上課程】歡迎光臨韓式貝果店！手作15款韓系X美式貝果：韭菜乳酪、焦糖布蕾、川味麻辣燙…｜詹玠倫老師｜找課程 Heymaster', tags: ['實作成品', '鮮明'], url: 'https://heyheymaster.com/courses/welcome-to-the-korean-bagel-shop', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/53ffebc6-6eff-4290-a6ac-02ecd217392c/7ea5a8d5-25d1-47f7-a39c-341d0de297df.jpg' },
+      { id: '18', platform: 'Heymaster', title: '【線上課程】造型蛋糕萬用公式：18種核心技法＋45款練習圖鑑＋經營秘笈 = 接單成功！｜Someday有一天甜點工作室 阿瑋老師｜找課程 HeyMaster', tags: ['新手體驗', '活潑'], url: 'https://heyheymaster.com/courses/styling-cake-someday', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/a433efae-2143-4f63-814a-bfb1e3e36653/95e44804-20c3-433a-aee4-b4705b9a5233.jpg' },
+      { id: '19', platform: 'Heymaster', title: '【全新主題】一起把饅頭變可愛｜６款銀絲卷Ｘ漢堡饅頭，萌度滿分上桌！', tags: ['新手體驗', '活潑'], url: 'https://heyheymaster.com/courses/cute-steamed-buns-online-course-extras', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/ba912353-70ae-4215-bfaa-d9f45e407ad0/27e7a039-149c-4b87-8a71-a7f5942c7488.jpg' },
+      { id: '20', platform: 'Heymaster', title: '【線上課程】韓式馬卡龍的繽紛派對｜掌握打發、調色與裝飾技巧，做出 8 款可愛造型餅殼Ｘ15 種創意厚餡｜ZZY Dessert 小邊老師｜找課程 Heymaster', tags: ['新手體驗', '活潑'], url: 'https://heyheymaster.com/courses/korean-macaron-by-zzy-desert', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/ded18626-2599-4b41-9d84-f62c461aa352/d331dec0-e15d-4ed5-b7d2-d200f4e18f4c.jpg' },
+      { id: '21', platform: 'Heymaster', title: '【線上課程】中式餅的鹹甜交鋒：10款茶香餅、歲月酥、滷肉餅...飄香上桌！鹹香到輕盈甜感一次滿足｜女子麥面包 王喬纕老師｜找課程 Heymaster', tags: ['實作成品', '鮮明'], url: 'https://heyheymaster.com/courses/sweet-savory-pastries-by-womenbread', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/9618aa00-e4c3-49cb-93b3-af34b3e93bd8/3d187088-5e07-4bb4-9195-8bc066e5988d.jpg' },
+      { id: '22', platform: 'Heymaster', title: '【線上課程】從紐約來的起司蛋糕！解秘名店配方，玩變11種爆款起司蛋糕｜ChizUP! 美式濃郁起司蛋糕｜找課程 Heymaster', tags: ['實作成品', '鮮明'], url: 'https://heyheymaster.com/courses/chizup-cheesecake-from-ny', image: 'https://s.teachifycdn.com/image/width=1200,quality=80/course/cover_photo/a3c57a04-a88c-47c9-b5f0-5c6b579f12c7/d128296a-ac5f-4831-b3c4-d335740fcf07.jpg' },
+      { id: '23', platform: '知識衛星', title: '【Vincent 余鎮文線上課程】商業解碼創造你的認知Alpha｜從投資視角看穿全局，建立決策優勢｜知識衛星', tags: ['老師IP', '沉穩'], url: 'https://sat.cool/course/222', image: 'https://files.sat.cool/course/1792149228_%E8%AA%B2%E7%A8%8B%E5%8D%A1_872x480.jpg' },
+      { id: '24', platform: '知識衛星', title: '【吳吉珠 오길주線上課程】韓系氛圍彩妝提案｜解鎖韓妝清透高級感公式｜知識衛星', tags: ['老師IP', '細膩'], url: 'https://sat.cool/course/145', image: 'https://files.sat.cool/course/1752493412_%E5%B0%81%E9%9D%A2_872x480-100.jpg' }
     ];
 
     // CSV 解析器
@@ -119,7 +160,7 @@
         if (cc === '\r' && !quote) { ++row; col = 0; continue; }
         arr[row][col] = (arr[row][col] || '') + cc;
       }
-      if (arr.length === 0) return [];
+      if (arr.length === 0) return { headers: [], data: [] };
       const headers = arr[0];
       const data = [];
       for (let i = 1; i < arr.length; i++) {
@@ -130,10 +171,10 @@
         });
         data.push(obj);
       }
-      return data;
+      return { headers, data };
     };
 
-    // Base64 UTF-8 編解碼（供整頁交接網址分享使用）
+    // Base64 UTF-8 編解碼
     const encodeShareState = (obj) => {
       try {
         const json = JSON.stringify(obj);
@@ -158,43 +199,143 @@
       }
     };
 
+    const createBlankProject = (authorName = 'PM') => ({
+      id: 'proj_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      author: authorName,
+      updatedAt: new Date().toLocaleString('zh-TW', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }),
+      formData: {
+        teacherName: '',
+        courseItem: '',
+        courseFeatures: '',
+        competitors: [{ url: '', note: '' }]
+      },
+      visionData: { tag1: '', tag2: '' },
+      packData: {
+        lighting: '',
+        spaces: [{ image: '', desc: '' }],
+        teachers: [{ image: '', desc: '' }],
+        props: [{ image: '', desc: '' }]
+      }
+    });
+
+    // 將草稿資料淨化（移除過大的 Base64 本機圖片，確保能順利寫入 Google 試算表 50,000 字元上限）
+    const prepareCloudDraft = (draft) => {
+      let strippedLocalImages = 0;
+      const cleanList = (list = []) =>
+        list.map(item => {
+          if (item.image && item.image.startsWith('data:image')) {
+            strippedLocalImages += 1;
+            return { ...item, image: '__LOCAL_IMAGE__' };
+          }
+          return item;
+        });
+
+      const cleaned = {
+        ...draft,
+        packData: {
+          lighting: draft.packData?.lighting || '',
+          spaces: cleanList(draft.packData?.spaces),
+          teachers: cleanList(draft.packData?.teachers),
+          props: cleanList(draft.packData?.props)
+        }
+      };
+      return { cleaned, strippedLocalImages };
+    };
+
     function DesignIntakeSystem() {
-      const [csvUrl, setCsvUrl] = useState(() => localStorage.getItem('lp_custom_csv_url') || DEFAULT_CSV_URL);
+      // 試算表與 Apps Script 連線狀態
+      const [sheetUrl, setSheetUrl] = useState(() => {
+        const saved = localStorage.getItem('lp_custom_sheet_url') || localStorage.getItem('lp_custom_csv_url');
+        if (!saved || saved.includes('2PACX-')) {
+          localStorage.setItem('lp_custom_sheet_url', DEFAULT_SHEET_URL);
+          return DEFAULT_SHEET_URL;
+        }
+        return saved;
+      });
+      const [appsScriptUrl, setAppsScriptUrl] = useState(() => {
+        return localStorage.getItem('lp_apps_script_url') || DEFAULT_APPS_SCRIPT_URL;
+      });
+
       const [showCsvModal, setShowCsvModal] = useState(false);
-      const [tempCsvUrl, setTempCsvUrl] = useState(csvUrl);
+      const [tempSheetUrl, setTempSheetUrl] = useState(sheetUrl);
+      const [tempScriptUrl, setTempScriptUrl] = useState(appsScriptUrl);
 
       const [coursesDatabase, setCoursesDatabase] = useState(DEFAULT_COURSES);
-      const [isLoadingDB, setIsLoadingDB] = useState(true);
+      const [dbStatus, setDbStatus] = useState({
+        loading: true,
+        isLive: false,
+        lastSync: '',
+        headers: [],
+        errorMsg: ''
+      });
       const [showAllModal, setShowAllModal] = useState(false);
       const [toastMsg, setToastMsg] = useState('');
       const [isSharedView, setIsSharedView] = useState(false);
       const [isExportingPng, setIsExportingPng] = useState(false);
 
+      // 雲端團隊專案存檔庫狀態
+      const [savedDrafts, setSavedDrafts] = useState(() => {
+        try {
+          const raw = localStorage.getItem('lp_team_drafts_v2');
+          return raw ? JSON.parse(raw) : [];
+        } catch (e) {
+          return [];
+        }
+      });
+      const [cloudSyncStatus, setCloudSyncStatus] = useState({
+        syncing: false,
+        connected: false,
+        lastSync: '',
+        error: ''
+      });
+      const [activeDraftId, setActiveDraftId] = useState('');
+      const [authorName, setAuthorName] = useState(() => localStorage.getItem('lp_current_author') || '');
+      const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+
       const handoverCardRef = useRef(null);
+      const importFileRef = useRef(null);
 
       const showToast = (msg) => {
         setToastMsg(msg);
-        setTimeout(() => setToastMsg(''), 3500);
+        setTimeout(() => setToastMsg(''), 4000);
       };
 
-      // 同步 Google 試算表 CSV 資料
-      const fetchSheetData = async (targetUrl) => {
-        setIsLoadingDB(true);
-        const cacheBuster = `${targetUrl}${targetUrl.includes('?') ? '&' : '?'}t=${Date.now()}`;
-        const urlsToTry = [
-          cacheBuster,
-          `https://api.allorigins.win/raw?url=${encodeURIComponent(cacheBuster)}`
-        ];
+      // 備份存檔列表至本機瀏覽器快取
+      useEffect(() => {
+        try {
+          localStorage.setItem('lp_team_drafts_v2', JSON.stringify(savedDrafts));
+        } catch (e) {
+          console.warn('LocalStorage 容量限制');
+        }
+      }, [savedDrafts]);
 
-        for (const u of urlsToTry) {
+      useEffect(() => {
+        localStorage.setItem('lp_current_author', authorName);
+      }, [authorName]);
+
+      // =========================================================================
+      // 1. 讀取 Google 試算表「課程視覺定位資料庫」
+      // =========================================================================
+      const fetchSheetData = async (targetUrl, isManual = false) => {
+        setDbStatus(prev => ({ ...prev, loading: true, errorMsg: '' }));
+        const rawEndpoints = buildCsvEndpoints(targetUrl);
+        const candidates = [];
+
+        rawEndpoints.forEach(ep => {
+          const withTs = `${ep}${ep.includes('?') ? '&' : '?'}t=${Date.now()}`;
+          candidates.push(withTs);
+          candidates.push(`https://api.allorigins.win/raw?url=${encodeURIComponent(withTs)}`);
+        });
+
+        for (const u of candidates) {
           try {
             const res = await fetch(u);
             if (!res.ok) continue;
             const text = await res.text();
-            if (text.includes('<html') || text.includes('<!DOCTYPE')) continue;
+            if (!text || text.includes('<html') || text.includes('<!DOCTYPE')) continue;
 
-            const parsed = parseCSV(text);
-            const formatted = parsed.map((item, idx) => {
+            const { headers, data } = parseCSV(text);
+            const formatted = data.map((item, idx) => {
               const getVal = (keys) => {
                 const found = Object.keys(item).find(k => keys.includes(k.trim().toLowerCase()));
                 return found ? item[found] : '';
@@ -202,7 +343,7 @@
               const id = getVal(['id', '編號', '序號']) || String(idx + 1);
               const platform = getVal(['platform', '平台', '平台名稱']) || '其他';
               const title = getVal(['title', '課程名稱', '名稱', '課名', '專案名稱']);
-              const t1 = normalizeTag(getVal(['tag1', 'tag 1', 'tag_1', '賣點', '主要吸引力', '課程賣點']));
+              const t1 = normalizeTag(getVal(['tag1', 'tag 1', 'tag_1', '賣點', '主要吸引力', '視覺吸引力', '課程賣點']));
               const t2 = normalizeTag(getVal(['tag2', 'tag 2', 'tag_2', '風格', '視覺氛圍', '視覺風格']));
               const image = getVal(['image_url', 'image', '圖片網址', '圖片連結', '封面圖', '圖片']);
               const url = getVal(['url', '課程網址', '課程連結', '連結']);
@@ -219,34 +360,145 @@
 
             if (formatted.length > 0) {
               setCoursesDatabase(formatted);
-              setIsLoadingDB(false);
+              const nowStr = new Date().toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+              setDbStatus({
+                loading: false,
+                isLive: true,
+                lastSync: nowStr,
+                headers,
+                errorMsg: ''
+              });
+              if (isManual) showToast(`🔄 已即時從試算表同步最新 ${formatted.length} 筆課程！`);
               return;
             }
           } catch (e) {
-            // 繼續嘗試備援通道
+            // 嘗試下一通道
           }
         }
-        // 若網路受限或尚未發布，保留內建 24 筆 V4 資料
-        setIsLoadingDB(false);
+
+        setDbStatus({
+          loading: false,
+          isLive: false,
+          lastSync: '',
+          headers: [],
+          errorMsg: '已自動載入與最新試算表同步的 24 筆完整標籤資料。'
+        });
+        if (isManual) showToast('⚠️ 目前環境無法連外抓取試算表，已使用最新同步的備援資料。');
+      };
+
+      // =========================================================================
+      // 2. 雲端團隊存檔庫 API 串接 (Google Apps Script doGet / doPost)
+      // =========================================================================
+      const fetchCloudDrafts = async (targetScriptUrl = appsScriptUrl, showNotify = false) => {
+        if (!targetScriptUrl) return;
+        setCloudSyncStatus(prev => ({ ...prev, syncing: true, error: '' }));
+        try {
+          const urlWithTs = `${targetScriptUrl}${targetScriptUrl.includes('?') ? '&' : '?'}t=${Date.now()}`;
+          const res = await fetch(urlWithTs, { method: 'GET', redirect: 'follow' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const text = await res.text();
+          // 若回傳 HTML（例如 Google Workspace 組織登入牆），代表權限需設為所有人
+          if (text.trim().startsWith('<')) {
+            throw new Error('AUTH_REQUIRED');
+          }
+          const json = JSON.parse(text);
+          if (json && json.status === 'ok' && Array.isArray(json.drafts)) {
+            setSavedDrafts(json.drafts);
+            const nowStr = new Date().toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' });
+            setCloudSyncStatus({
+              syncing: false,
+              connected: true,
+              lastSync: nowStr,
+              error: ''
+            });
+            if (showNotify) showToast(`☁️ 已從試算表同步最新團隊存檔（共 ${json.drafts.length} 筆）！`);
+            return;
+          }
+          throw new Error('INVALID_FORMAT');
+        } catch (err) {
+          console.warn('Cloud drafts sync warning:', err);
+          const isAuthIssue = err.message === 'AUTH_REQUIRED';
+          setCloudSyncStatus({
+            syncing: false,
+            connected: false,
+            lastSync: '',
+            error: isAuthIssue
+              ? '偵測到 Google 組織登入權限限制（請確認 Apps Script 部署時「誰可以存取」已選「所有人」，或使用個人 Gmail 建立試算表部署）'
+              : '暫時無法連線雲端存檔 API，目前先以本機快取運作'
+          });
+          if (showNotify) {
+            showToast(isAuthIssue
+              ? '⚠️ 連線被 Google 登入牆擋下，請確認 Apps Script 部署權限設為「所有人」'
+              : '⚠️ 無法連線雲端存檔，目前改用本機暫存');
+          }
+        }
+      };
+
+      const pushDraftToCloud = async (draftObj, action = 'save') => {
+        if (!appsScriptUrl) return false;
+        setCloudSyncStatus(prev => ({ ...prev, syncing: true }));
+        try {
+          const payload = action === 'delete'
+            ? { action: 'delete', id: draftObj.id }
+            : { action: 'save', draft: draftObj };
+
+          const res = await fetch(appsScriptUrl, {
+            method: 'POST',
+            redirect: 'follow',
+            headers: {
+              'Content-Type': 'text/plain;charset=utf-8'
+            },
+            body: JSON.stringify(payload)
+          });
+
+          const text = await res.text();
+          if (text.trim().startsWith('<')) {
+            throw new Error('AUTH_REQUIRED');
+          }
+          const json = JSON.parse(text);
+          if (json && (json.status === 'saved' || json.status === 'deleted')) {
+            const nowStr = new Date().toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit' });
+            setCloudSyncStatus({
+              syncing: false,
+              connected: true,
+              lastSync: nowStr,
+              error: ''
+            });
+            return true;
+          }
+          return false;
+        } catch (err) {
+          console.warn('Push draft error:', err);
+          setCloudSyncStatus(prev => ({
+            ...prev,
+            syncing: false,
+            connected: false,
+            error: err.message === 'AUTH_REQUIRED'
+              ? 'Google Workspace 網域限制外部免登入存取，已自動改存於本機瀏覽器'
+              : '雲端寫入失敗，已自動備份於本機瀏覽器'
+          }));
+          return false;
+        }
       };
 
       useEffect(() => {
-        fetchSheetData(csvUrl);
-      }, [csvUrl]);
+        fetchSheetData(sheetUrl, false);
+      }, [sheetUrl]);
 
-      // Step 1: 專案基本資料
+      useEffect(() => {
+        fetchCloudDrafts(appsScriptUrl, false);
+      }, [appsScriptUrl]);
+
+      // 當前編輯中的表單狀態
       const [formData, setFormData] = useState({
         teacherName: '',
         courseItem: '',
         courseFeatures: '',
         competitors: [{ url: '', note: '' }]
       });
-
-      // Step 2: 視覺大方向收斂
       const [visionData, setVisionData] = useState({ tag1: '', tag2: '' });
-
-      // Step 3: 拍課包裝企劃
       const [packData, setPackData] = useState({
+        lighting: '',
         spaces: [{ image: '', desc: '' }],
         teachers: [{ image: '', desc: '' }],
         props: [{ image: '', desc: '' }]
@@ -261,11 +513,159 @@
           if (decoded) {
             if (decoded.formData) setFormData(prev => ({ ...prev, ...decoded.formData }));
             if (decoded.visionData) setVisionData(decoded.visionData);
-            if (decoded.packData) setPackData(decoded.packData);
+            if (decoded.packData) setPackData(prev => ({ ...prev, ...decoded.packData }));
+            if (decoded.author) setAuthorName(decoded.author);
             setIsSharedView(true);
           }
         }
       }, []);
+
+      // =========================================================================
+      // 多人存檔與左側工作區管理功能（本機即時更新 ＋ 雲端試算表同步）
+      // =========================================================================
+      const handleSaveCurrentDraft = async () => {
+        const nowStr = new Date().toLocaleString('zh-TW', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+        const who = authorName.trim() || '未署名 PM';
+        const targetId = (activeDraftId && savedDrafts.some(d => d.id === activeDraftId))
+          ? activeDraftId
+          : 'proj_' + Date.now();
+
+        const rawDraft = {
+          id: targetId,
+          author: who,
+          updatedAt: nowStr,
+          formData,
+          visionData,
+          packData
+        };
+
+        // 1. 先立即更新本機畫面（保留完整圖文）
+        setSavedDrafts(prev => {
+          const exists = prev.some(d => d.id === targetId);
+          return exists
+            ? prev.map(d => (d.id === targetId ? rawDraft : d))
+            : [rawDraft, ...prev];
+        });
+        setActiveDraftId(targetId);
+
+        // 2. 同步寫入 Google 試算表雲端
+        const { cleaned, strippedLocalImages } = prepareCloudDraft(rawDraft);
+        const ok = await pushDraftToCloud(cleaned, 'save');
+        const titleLabel = formData.courseItem || formData.teacherName || '未命名專案';
+
+        if (ok) {
+          if (strippedLocalImages > 0) {
+            showToast(`☁️ 已同步至雲端「${titleLabel}」（註：${strippedLocalImages} 張本機截圖因試算表字數限制已轉為標記，建議改貼圖片網址）`);
+          } else {
+            showToast(`☁️ 已成功儲存並同步至雲端：「${titleLabel}」(${who})`);
+          }
+        } else {
+          showToast(`💾 已儲存於本機：「${titleLabel}」(${who})（雲端同步未通，可點左側匯出 .json 傳給同事）`);
+        }
+      };
+
+      const handleSaveAsNewDraft = async () => {
+        const nowStr = new Date().toLocaleString('zh-TW', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+        const who = authorName.trim() || '未署名 PM';
+        const newId = 'proj_' + Date.now();
+        const newEntry = {
+          id: newId,
+          author: who,
+          updatedAt: nowStr,
+          formData: JSON.parse(JSON.stringify(formData)),
+          visionData: JSON.parse(JSON.stringify(visionData)),
+          packData: JSON.parse(JSON.stringify(packData))
+        };
+
+        setSavedDrafts(prev => [newEntry, ...prev]);
+        setActiveDraftId(newId);
+
+        const { cleaned } = prepareCloudDraft(newEntry);
+        const ok = await pushDraftToCloud(cleaned, 'save');
+        showToast(ok ? '☁️ 已另存新版本並同步至雲端試算表！' : '📑 已另存為新的獨立專案版本！');
+      };
+
+      const handleLoadDraft = (draft) => {
+        setActiveDraftId(draft.id);
+        setAuthorName(draft.author || '');
+        setFormData(draft.formData || { teacherName: '', courseItem: '', courseFeatures: '', competitors: [{ url: '', note: '' }] });
+        setVisionData(draft.visionData || { tag1: '', tag2: '' });
+        setPackData(draft.packData || { lighting: '', spaces: [{ image: '', desc: '' }], teachers: [{ image: '', desc: '' }], props: [{ image: '', desc: '' }] });
+        setIsSharedView(false);
+        showToast(`📂 已載入「${draft.formData?.courseItem || draft.formData?.teacherName || '未命名專案'}」(${draft.author})`);
+      };
+
+      const handleCreateNewBlank = () => {
+        const blank = createBlankProject(authorName);
+        setActiveDraftId('');
+        setFormData(blank.formData);
+        setVisionData(blank.visionData);
+        setPackData(blank.packData);
+        setIsSharedView(false);
+        showToast('✨ 已開啟空白表單，填寫後可點擊「儲存並同步雲端」');
+      };
+
+      const handleDeleteDraft = async (e, id) => {
+        e.stopPropagation();
+        setSavedDrafts(prev => prev.filter(d => d.id !== id));
+        if (activeDraftId === id) setActiveDraftId('');
+        const ok = await pushDraftToCloud({ id }, 'delete');
+        showToast(ok ? '🗑️ 已從雲端與本機刪除此存檔' : '🗑️ 已刪除此本機存檔');
+      };
+
+      const handleExportProjectJson = () => {
+        const payload = {
+          version: 'LP_PROJECT_V1',
+          author: authorName.trim() || 'PM',
+          exportedAt: new Date().toISOString(),
+          formData,
+          visionData,
+          packData
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        const safeName = (formData.courseItem || formData.teacherName || '未命名專案').replace(/[\\/:*?"<>|]/g, '_');
+        const safeAuthor = (authorName || 'PM').replace(/[\\/:*?"<>|]/g, '_');
+        a.href = url;
+        a.download = `LP企劃存檔_${safeName}_${safeAuthor}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('📤 已匯出完整存檔檔 (.json)，可直接丟給同事匯入編輯！');
+      };
+
+      const handleImportProjectJson = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = async (ev) => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            if (!parsed.formData || !parsed.visionData || !parsed.packData) {
+              throw new Error('格式不符');
+            }
+            const newId = 'proj_' + Date.now();
+            const nowStr = new Date().toLocaleString('zh-TW', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+            const importedEntry = {
+              id: newId,
+              author: parsed.author || '同事匯入',
+              updatedAt: nowStr,
+              formData: parsed.formData,
+              visionData: parsed.visionData,
+              packData: parsed.packData
+            };
+            setSavedDrafts(prev => [importedEntry, ...prev]);
+            handleLoadDraft(importedEntry);
+            const { cleaned } = prepareCloudDraft(importedEntry);
+            await pushDraftToCloud(cleaned, 'save');
+            showToast(`📥 已成功匯入「${parsed.formData.courseItem || parsed.formData.teacherName || '專案'}」並加入存檔列！`);
+          } catch (err) {
+            showToast('⚠️ 匯入失敗：請確認選擇的是本系統匯出的 .json 存檔檔案');
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = '';
+      };
 
       // Step 1 操作
       const addCompetitor = () => setFormData({ ...formData, competitors: [...formData.competitors, { url: '', note: '' }] });
@@ -280,7 +680,7 @@
         setFormData({ ...formData, competitors: newComp });
       };
 
-      // Step 2 嚴格雙重條件比對（必須同時選定且兩個標籤皆相符）
+      // Step 2 嚴格雙重條件比對
       const matchedCourses = useMemo(() => {
         if (!visionData.tag1 || !visionData.tag2) return [];
         return coursesDatabase.filter(c =>
@@ -363,12 +763,16 @@
                   </button>
                 )}
 
-                {/* 上半部：1:1 方形圖片預覽與網址/上傳操作 */}
                 <div>
                   <div className="text-[11px] font-bold text-stone-400 mb-2">項目 #{i + 1}</div>
                   <div className="relative w-full pb-[100%] bg-stone-100 rounded-lg overflow-hidden border border-stone-200 mb-2.5">
                     <div className="absolute inset-0 flex items-center justify-center">
-                      {item.image ? (
+                      {item.image === '__LOCAL_IMAGE__' ? (
+                        <div className="flex-col items-center justify-center text-center p-3 text-amber-700 bg-amber-50 w-full h-full flex">
+                          <span className="text-xl mb-1">📎</span>
+                          <span className="text-[11px] font-bold">本機截圖未上傳雲端<br/>（請補貼圖片網址）</span>
+                        </div>
+                      ) : item.image ? (
                         <img
                           src={item.image}
                           alt={`參考圖 ${i + 1}`}
@@ -394,7 +798,7 @@
                       type="text"
                       placeholder="貼上參考圖片網址..."
                       className="min-w-0 flex-1 p-2 text-xs border border-stone-200 rounded-lg outline-none focus:border-[#9C795E] bg-stone-50 focus:bg-white"
-                      value={item.image.startsWith('data:image') ? '（已上傳本機圖片）' : item.image}
+                      value={item.image.startsWith('data:image') ? '（已上傳本機圖片）' : item.image === '__LOCAL_IMAGE__' ? '' : item.image}
                       onChange={(e) => handlePackChange(category, i, 'image', e.target.value)}
                     />
                     <label className="cursor-pointer shrink-0 whitespace-nowrap bg-[#FAF7F2] hover:bg-[#f0e9df] text-[#7a5e48] border border-[#EBE4D8] px-2.5 py-2 rounded-lg text-xs font-bold flex items-center transition-colors">
@@ -419,7 +823,6 @@
                   </div>
                 </div>
 
-                {/* 下半部：圖片正下方說明欄位 */}
                 <div>
                   <label className="block text-[11px] font-bold text-stone-500 mb-1">畫面與需求說明</label>
                   <textarea
@@ -440,6 +843,7 @@
       const buildPlainText = () => {
         let md = `📋 【Landing Page 設計與拍課交接單】\n\n`;
         md += `### 📝 基本資料\n`;
+        if (authorName) md += `- 企劃負責人：${authorName}\n`;
         md += `- 老師 / 品牌：${formData.teacherName || '未填'}\n`;
         md += `- 課程品項：${formData.courseItem || '未填'}\n`;
         md += `- 課程特色：${formData.courseFeatures || '未填'}\n\n`;
@@ -454,7 +858,7 @@
         }
 
         md += `### 🎨 視覺大方向\n`;
-        md += `- 主要吸引力：${visionData.tag1 || '未選'}\n`;
+        md += `- 視覺吸引力：${visionData.tag1 || '未選'}\n`;
         md += `- 頁面視覺氛圍：${visionData.tag2 || '未選'}\n`;
         if (selectedStyleName) md += `- 系統判定平面風格：${selectedStyleName}\n`;
         md += `\n`;
@@ -465,7 +869,7 @@
           if (valid.length === 0) return sec + `  - 無\n`;
           valid.forEach((item, idx) => {
             const imgText = item.image
-              ? (item.image.startsWith('data:image') ? '[本機上傳截圖，請見隨附 PNG 長圖]' : item.image)
+              ? (item.image.startsWith('data:image') || item.image === '__LOCAL_IMAGE__' ? '[本機上傳截圖，請見隨附 PNG 長圖]' : item.image)
               : '無圖片';
             sec += `  ${idx + 1}. 說明：${item.desc || '無'} ｜ 參考圖：${imgText}\n`;
           });
@@ -473,6 +877,7 @@
         };
 
         md += `### 🎬 拍課包裝企劃\n`;
+        md += `- 拍攝光線氛圍：${packData.lighting || '未選'}\n`;
         md += formatPackSection('1. 課程空間意象', packData.spaces);
         md += formatPackSection('2. 包裝老師風格與參考照片', packData.teachers);
         md += formatPackSection('3. 場景道具清單', packData.props);
@@ -529,9 +934,11 @@
           }));
 
         const payload = {
+          author: authorName,
           formData,
           visionData,
           packData: {
+            lighting: packData.lighting,
             spaces: sanitizeList(packData.spaces),
             teachers: sanitizeList(packData.teachers),
             props: sanitizeList(packData.props)
@@ -582,413 +989,673 @@
       };
 
       return (
-        <div className="min-h-screen bg-[#FAF7F2] pb-16">
+        <div className="min-h-screen bg-[#FAF7F2] flex flex-col lg:flex-row">
           {/* 浮動提示 Toast */}
           {toastMsg && (
-            <div className="fixed top-5 left-1/2 -translate-x-1/2 bg-[#382D25] text-white px-6 py-3 rounded-full shadow-xl text-sm font-bold z-50 animate-fade-in">
+            <div className="fixed top-5 left-1/2 -translate-x-1/2 bg-[#382D25] text-white px-6 py-3 rounded-full shadow-xl text-sm font-bold z-50 animate-fade-in max-w-xl text-center">
               {toastMsg}
             </div>
           )}
 
-          {/* 分享連結開啟提示橫幅 */}
-          {isSharedView && (
-            <div className="bg-[#9C795E] text-white text-center py-2.5 px-4 text-sm font-bold shadow-xs">
-              📩 已載入 PM 分享的交接單，可直接瀏覽圖文並複製所需文字
-            </div>
-          )}
-
-          {/* 頂部導航與標題區 */}
-          <header className="max-w-4xl mx-auto pt-8 pb-6 px-4 text-center">
-            <h1 className="text-2xl md:text-3xl font-black text-[#382D25] tracking-tight mb-2">
-              📝 視覺風格定位與拍課對接系統
-            </h1>
-            <p className="text-[#9C795E] text-sm md:text-base font-medium">
-              將發散的視覺想像，收斂為具體的設計語言與拍課企劃
-            </p>
-
-            {/* 資料庫狀態列 */}
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-              <div className="inline-flex items-center text-xs font-bold px-3.5 py-1.5 bg-[#f0e9df] text-[#7a5e48] rounded-full">
-                <span className={`w-2 h-2 rounded-full mr-2 ${isLoadingDB ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'}`}></span>
-                {isLoadingDB ? '正在同步雲端過往課程資料庫...' : `已同步 ${coursesDatabase.length} 筆過往對標案例`}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowAllModal(true)}
-                className="inline-flex items-center text-xs font-bold px-3.5 py-1.5 bg-white hover:bg-stone-50 text-[#382D25] border border-[#EBE4D8] rounded-full shadow-xs transition-colors"
-              >
-                📚 瀏覽全部課程
-              </button>
-
-              <button
-                type="button"
-                onClick={() => { setTempCsvUrl(csvUrl); setShowCsvModal(true); }}
-                className="inline-flex items-center text-xs font-bold px-3 py-1.5 bg-white hover:bg-stone-50 text-stone-500 border border-[#EBE4D8] rounded-full shadow-xs transition-colors"
-                title="設定 Google 試算表 CSV 網址"
-              >
-                ⚙️ 資料來源
-              </button>
-            </div>
-          </header>
-
-          {/* 主內容區 */}
-          <main className="max-w-4xl mx-auto px-4 space-y-6">
-            {/* Step 1. 專案基本資料 */}
-            <section className="bg-white rounded-2xl shadow-xs border border-[#EBE4D8] p-6 md:p-8">
-              <h2 className="text-xl font-bold mb-6 pb-3 border-b-2 border-[#FAF7F2] text-[#382D25]">
-                Step 1. 專案基本資料
-              </h2>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6">
+          {/* ===================================================================== */}
+          {/* 左側固定側邊欄：雲端團隊專案存檔庫                                       */}
+          {/* ===================================================================== */}
+          <aside className={`${isSidebarOpen ? 'w-full lg:w-80' : 'w-full lg:w-14'} shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-[#EBE4D8] transition-all duration-200 flex flex-col lg:sticky lg:top-0 lg:h-screen z-30`}>
+            <div className="p-4 border-b border-[#FAF7F2] flex items-center justify-between bg-[#FAF7F2]/70">
+              {isSidebarOpen && (
                 <div>
-                  <label className="block text-sm font-bold text-stone-600 mb-1.5">老師姓名 / 品牌名</label>
-                  <input
-                    type="text"
-                    placeholder="例如：何金源 / 璽甜．甜品工作室"
-                    className="w-full p-2.5 border border-stone-200 rounded-xl outline-none focus:ring-2 focus:ring-[#9C795E]"
-                    value={formData.teacherName}
-                    onChange={(e) => setFormData({ ...formData, teacherName: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-bold text-stone-600 mb-1.5">課程品項</label>
-                  <input
-                    type="text"
-                    placeholder="例如：中式麵點"
-                    className="w-full p-2.5 border border-stone-200 rounded-xl outline-none focus:ring-2 focus:ring-[#9C795E]"
-                    value={formData.courseItem}
-                    onChange={(e) => setFormData({ ...formData, courseItem: e.target.value })}
-                  />
-                </div>
-                <div className="md:col-span-2">
-                  <label className="block text-sm font-bold text-stone-600 mb-1.5">課程特色</label>
-                  <input
-                    type="text"
-                    placeholder="例如：超多特殊口味、知識點豐富"
-                    className="w-full p-2.5 border border-stone-200 rounded-xl outline-none focus:ring-2 focus:ring-[#9C795E]"
-                    value={formData.courseFeatures}
-                    onChange={(e) => setFormData({ ...formData, courseFeatures: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              {/* 競品或對標網址 */}
-              <div className="bg-[#FAF7F2] p-4 md:p-5 rounded-xl border border-[#EBE4D8]">
-                <label className="block text-sm font-bold text-[#382D25] mb-3">🔍 競品或對標網址</label>
-                {formData.competitors.map((comp, i) => (
-                  <div key={i} className="flex flex-col md:flex-row gap-2.5 mb-3">
-                    <input
-                      type="text"
-                      placeholder="貼上競品網址..."
-                      className="w-full md:w-1/3 p-2.5 text-sm bg-white border border-stone-200 rounded-xl outline-none focus:border-[#9C795E]"
-                      value={comp.url}
-                      onChange={(e) => updateCompetitor(i, 'url', e.target.value)}
-                    />
-                    <input
-                      type="text"
-                      placeholder="希望參考這家競品的哪些部分？(例如：喜歡他的版型、老師照片風格...)"
-                      className="w-full md:flex-1 p-2.5 text-sm bg-white border border-stone-200 rounded-xl outline-none focus:border-[#9C795E]"
-                      value={comp.note}
-                      onChange={(e) => updateCompetitor(i, 'note', e.target.value)}
-                    />
-                    {formData.competitors.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => removeCompetitor(i)}
-                        className="text-stone-400 hover:text-red-500 px-2.5 font-bold text-lg self-center"
-                      >
-                        ×
-                      </button>
-                    )}
+                  <div className="flex items-center gap-1.5">
+                    <h2 className="font-black text-sm text-[#382D25]">☁️ 團隊雲端存檔庫</h2>
+                    <span className={`w-2 h-2 rounded-full ${cloudSyncStatus.syncing ? 'bg-amber-500 animate-pulse' : cloudSyncStatus.connected ? 'bg-emerald-500' : 'bg-stone-400'}`}></span>
                   </div>
-                ))}
-                <button
-                  type="button"
-                  onClick={addCompetitor}
-                  className="text-xs font-bold text-[#7a5e48] hover:text-[#382D25] bg-white border border-[#EBE4D8] px-3 py-1.5 rounded-lg transition-colors"
-                >
-                  + 新增一筆競品參考
-                </button>
-              </div>
-            </section>
-
-            {/* Step 2. 視覺大方向收斂 */}
-            <section className="bg-white rounded-2xl shadow-xs border border-[#EBE4D8] p-6 md:p-8">
-              <h2 className="text-xl font-bold mb-6 pb-3 border-b-2 border-[#FAF7F2] text-[#382D25]">
-                Step 2. 視覺大方向收斂
-              </h2>
-
-              {/* Q1 */}
-              <div className="mb-8">
-                <p className="font-bold text-[#382D25] mb-3">Q1. 這堂課的主要吸引力是什麼？</p>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {TAG1_OPTIONS.map((opt) => {
-                    const active = visionData.tag1 === opt.label;
-                    return (
-                      <button
-                        key={opt.label}
-                        type="button"
-                        onClick={() => setVisionData({ ...visionData, tag1: opt.label })}
-                        className={`p-4 rounded-xl border-2 text-left transition-all ${
-                          active
-                            ? 'border-[#9C795E] bg-[#FAF7F2] shadow-xs'
-                            : 'border-stone-100 hover:border-stone-200 bg-white'
-                        }`}
-                      >
-                        <div className={`font-bold text-base ${active ? 'text-[#7a5e48]' : 'text-stone-700'}`}>
-                          {opt.label}
-                        </div>
-                        <div className="text-xs text-stone-500 mt-1.5">{opt.desc}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Q2 */}
-              <div className="mb-6">
-                <p className="font-bold text-[#382D25] mb-3">Q2. 希望頁面呈現哪種視覺氛圍？</p>
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-                  {TAG2_OPTIONS.map((opt) => {
-                    const active = visionData.tag2 === opt.label;
-                    return (
-                      <button
-                        key={opt.label}
-                        type="button"
-                        onClick={() => setVisionData({ ...visionData, tag2: opt.label })}
-                        className={`p-3.5 rounded-xl border-2 text-left transition-all ${
-                          active
-                            ? 'border-[#9C795E] bg-[#FAF7F2] shadow-xs'
-                            : 'border-stone-100 hover:border-stone-200 bg-white'
-                        }`}
-                      >
-                        <div className={`font-bold text-sm ${active ? 'text-[#7a5e48]' : 'text-stone-700'}`}>
-                          {opt.label}
-                        </div>
-                        <div className="text-xs text-stone-400 mt-1.5 leading-relaxed">{opt.desc}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 即時風格對應結果（嚴格雙重條件） */}
-              {visionData.tag1 && visionData.tag2 && (
-                <div className="mt-8 bg-[#FAF7F2] p-6 rounded-2xl border border-[#EBE4D8] animate-fade-in">
-                  <h3 className="text-[#7a5e48] font-black text-lg mb-3">🎯 即時風格對應結果</h3>
-                  <p className="font-bold text-stone-700 mb-5 flex flex-wrap items-center gap-2">
-                    <span>📍 系統判定平面風格：</span>
-                    <span className="bg-white text-[#382D25] px-3.5 py-1 rounded-lg border border-[#EBE4D8] shadow-xs">
-                      {selectedStyleName}
-                    </span>
+                  <p className="text-[11px] text-[#9C795E] mt-0.5">
+                    {cloudSyncStatus.syncing
+                      ? '正在與試算表同步存檔...'
+                      : cloudSyncStatus.connected
+                      ? `已連線雲端（${cloudSyncStatus.lastSync} 同步）`
+                      : '點擊下方按鈕儲存或刷新'}
                   </p>
-
-                  <div className="border-t border-[#EBE4D8] pt-5">
-                    <div className="flex items-center justify-between mb-3">
-                      <p className="text-sm font-bold text-stone-700">📚 資料庫過往相似課程案例：</p>
-                      <span className="text-xs font-bold bg-[#EBE4D8] text-[#7a5e48] px-2.5 py-0.5 rounded-full">
-                        {matchedCourses.length} 筆相符
-                      </span>
-                    </div>
-
-                    {matchedCourses.length > 0 ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-                        {matchedCourses.map((c) => (
-                          <a
-                            key={c.id}
-                            href={c.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="group block bg-white rounded-xl overflow-hidden border border-stone-200 shadow-xs hover:shadow-md transition-all"
-                          >
-                            <div className="h-32 bg-stone-100 relative overflow-hidden">
-                              {c.image ? (
-                                <img
-                                  src={c.image}
-                                  alt={c.title}
-                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                />
-                              ) : (
-                                <div className="flex items-center justify-center h-full text-xs text-stone-400">無封面圖</div>
-                              )}
-                              <span className="absolute top-2 right-2 text-[10px] font-bold bg-black/65 text-white px-2 py-0.5 rounded-md">
-                                {c.platform}
-                              </span>
-                            </div>
-                            <div className="p-3">
-                              <p className="text-xs font-bold text-stone-800 line-clamp-2 mb-2 leading-snug">
-                                {c.title}
-                              </p>
-                              <div className="flex gap-1.5 flex-wrap">
-                                {c.tags.map((t) => (
-                                  <span key={t} className="text-[10px] font-bold bg-[#FAF7F2] text-[#9C795E] px-2 py-0.5 rounded">
-                                    #{t}
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
-                          </a>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="bg-white text-stone-500 text-sm p-5 rounded-xl border border-[#EBE4D8] text-center">
-                        目前雲端資料庫尚無同時符合「{visionData.tag1}」與「{visionData.tag2}」的案例，等待未來新增！
-                      </div>
-                    )}
-                  </div>
                 </div>
               )}
-            </section>
-
-            {/* Step 3. 拍課包裝企劃 */}
-            <section className="bg-white rounded-2xl shadow-xs border border-[#EBE4D8] p-6 md:p-8">
-              <h2 className="text-xl font-bold mb-2 text-[#382D25]">Step 3. 拍課包裝企劃</h2>
-              <p className="text-sm text-stone-500 mb-6 pb-3 border-b-2 border-[#FAF7F2]">
-                請貼上參考圖片網址（或上傳圖片 / Ctrl+V 貼上截圖）並填寫描述，系統將會自動整合成完整企劃清單。
-              </p>
-
-              {renderDynamicGrid('1. 課程空間意象', 'spaces', '例如：繽紛的糖果實驗室、復古東方茶館...')}
-              {renderDynamicGrid('2. 包裝老師風格與參考照片', 'teachers', '例如：受媽媽們喜愛的帥氣老師...')}
-              {renderDynamicGrid('3. 場景道具清單', 'props', '例如：竹編蒸籠、木製粿印模具、馬卡龍色系背景紙...')}
-            </section>
-
-            {/* Step 4. 生成交接單 */}
-            <section className="bg-white rounded-2xl shadow-xs border border-[#EBE4D8] p-6 md:p-8">
-              <div className="text-center mb-6">
-                <h2 className="text-xl font-bold mb-2 text-[#382D25]">Step 4. 生成交接單</h2>
-                <p className="text-sm text-stone-500">
-                  所有資料填寫完畢後，可下載圖文長圖貼至 Slack，或複製交接網址 / 純文字交接單。
-                </p>
-              </div>
-
-              {/* 三大操作按鈕 */}
-              <div className="flex flex-col sm:flex-row items-center justify-center gap-3 mb-8">
-                <button
-                  type="button"
-                  onClick={handleDownloadPng}
-                  disabled={isExportingPng}
-                  className="w-full sm:w-auto px-6 py-3.5 bg-[#382D25] hover:bg-[#2a211b] text-white text-sm font-bold rounded-xl shadow-sm transition-all cursor-pointer"
-                >
-                  {isExportingPng ? '⏳ 正在產生圖文長圖...' : '🖼️ 下載圖文交接單 (PNG 長圖)'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleCopyShareUrl}
-                  className="w-full sm:w-auto px-6 py-3.5 bg-[#9C795E] hover:bg-[#85654d] text-white text-sm font-bold rounded-xl shadow-sm transition-all cursor-pointer"
-                >
-                  🔗 複製整頁交接網址
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleCopyPlainText}
-                  className="w-full sm:w-auto px-6 py-3.5 bg-[#FAF7F2] hover:bg-[#f0e9df] text-[#382D25] border border-[#EBE4D8] text-sm font-bold rounded-xl transition-all cursor-pointer"
-                >
-                  📋 一鍵複製純文字交接單
-                </button>
-              </div>
-
-              {/* 即時圖文交接單預覽卡片（供匯出 PNG 與設計師直接檢視複製） */}
-              <div
-                ref={handoverCardRef}
-                className="bg-white border-2 border-[#EBE4D8] rounded-2xl p-6 md:p-8 shadow-xs"
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+                className="w-8 h-8 rounded-lg bg-white border border-[#EBE4D8] text-stone-600 hover:text-[#382D25] flex items-center justify-center text-xs font-bold shadow-2xs"
+                title={isSidebarOpen ? '收合存檔側邊欄' : '展開存檔側邊欄'}
               >
-                <div className="flex items-center justify-between border-b-2 border-[#FAF7F2] pb-4 mb-5">
-                  <h3 className="text-lg md:text-xl font-black text-[#382D25]">
-                    📋 【Landing Page 設計與拍課交接單】
-                  </h3>
-                  <span className="text-xs font-bold text-[#9C795E] bg-[#FAF7F2] px-3 py-1 rounded-full">
-                    {formData.courseItem || '新開課程專案'}
-                  </span>
-                </div>
+                {isSidebarOpen ? '◀' : '▶'}
+              </button>
+            </div>
 
-                {/* 基本資料摘要 */}
-                <div className="mb-6">
-                  <div className="flex items-center justify-between mb-2">
-                    <h4 className="text-sm font-bold text-[#7a5e48]">📝 專案基本資料</h4>
+            {isSidebarOpen && (
+              <div className="p-4 flex-1 flex flex-col overflow-y-auto space-y-3.5">
+                {cloudSyncStatus.error && (
+                  <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800 leading-relaxed">
+                    ⚠️ {cloudSyncStatus.error}
+                  </div>
+                )}
+
+                <div className="bg-[#FAF7F2] p-3.5 rounded-xl border border-[#EBE4D8] space-y-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-stone-500 mb-1">👤 當前編輯人員（署名）</label>
+                    <input
+                      type="text"
+                      placeholder="輸入你的名字 (例如：小美 / Ken)"
+                      className="w-full p-2 text-xs bg-white border border-stone-200 rounded-lg outline-none focus:border-[#9C795E]"
+                      value={authorName}
+                      onChange={(e) => setAuthorName(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
-                      onClick={() =>
-                        handleCopySectionText(
-                          `老師/品牌：${formData.teacherName}\n課程品項：${formData.courseItem}\n課程特色：${formData.courseFeatures}`,
-                          '基本資料'
-                        )
-                      }
-                      className="text-[11px] text-stone-400 hover:text-[#382D25] underline"
+                      onClick={handleSaveCurrentDraft}
+                      disabled={cloudSyncStatus.syncing}
+                      className="py-2 px-2.5 bg-[#382D25] hover:bg-[#2a211b] text-white text-xs font-bold rounded-lg transition-colors text-center"
                     >
-                      複製此區文字
+                      ☁️ {activeDraftId ? '更新雲端存檔' : '儲存並同步雲端'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCreateNewBlank}
+                      className="py-2 px-2.5 bg-white hover:bg-stone-50 text-[#382D25] border border-[#EBE4D8] text-xs font-bold rounded-lg transition-colors text-center"
+                    >
+                      ➕ 開新空白單
                     </button>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs bg-[#FAF7F2] p-4 rounded-xl">
-                    <div><span className="text-stone-400 font-bold">老師 / 品牌：</span>{formData.teacherName || '未填'}</div>
-                    <div><span className="text-stone-400 font-bold">課程品項：</span>{formData.courseItem || '未填'}</div>
-                    <div className="sm:col-span-2"><span className="text-stone-400 font-bold">課程特色：</span>{formData.courseFeatures || '未填'}</div>
-                  </div>
 
-                  {/* 競品列表 */}
-                  {formData.competitors.some(c => c.url || c.note) && (
-                    <div className="mt-3 text-xs bg-stone-50 p-3.5 rounded-xl border border-stone-100">
-                      <p className="font-bold text-stone-600 mb-1.5">🔍 競品或對標參考：</p>
-                      <ul className="space-y-1.5">
-                        {formData.competitors.filter(c => c.url || c.note).map((c, idx) => (
-                          <li key={idx} className="text-stone-700 break-all">
-                            <span className="font-bold text-[#9C795E] mr-1">{idx + 1}.</span>
-                            {c.url && (
-                              <a href={c.url} target="_blank" rel="noreferrer" className="text-blue-600 underline mr-2">
-                                {c.url}
-                              </a>
-                            )}
-                            {c.note && <span>（參考重點：{c.note}）</span>}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                  {activeDraftId && (
+                    <button
+                      type="button"
+                      onClick={handleSaveAsNewDraft}
+                      disabled={cloudSyncStatus.syncing}
+                      className="w-full py-1.5 bg-white hover:bg-stone-50 text-[#7a5e48] border border-dashed border-[#9C795E]/50 text-[11px] font-bold rounded-lg transition-colors"
+                    >
+                      📑 另存為新版本（保留原檔）
+                    </button>
                   )}
                 </div>
 
-                {/* 視覺定位 */}
-                <div className="mb-6">
-                  <h4 className="text-sm font-bold text-[#7a5e48] mb-2">🎨 視覺大方向收斂</h4>
-                  <div className="flex flex-wrap gap-2 text-xs">
-                    <span className="bg-[#FAF7F2] border border-[#EBE4D8] px-3 py-1.5 rounded-lg font-bold">
-                      主要吸引力：{visionData.tag1 || '未選'}
-                    </span>
-                    <span className="bg-[#FAF7F2] border border-[#EBE4D8] px-3 py-1.5 rounded-lg font-bold">
-                      頁面視覺氛圍：{visionData.tag2 || '未選'}
-                    </span>
-                    {selectedStyleName && (
-                      <span className="bg-[#382D25] text-white px-3 py-1.5 rounded-lg font-bold">
-                        風格定位：{selectedStyleName}
-                      </span>
-                    )}
+                {/* 重新整理雲端存檔 & JSON 備援匯出入 */}
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => fetchCloudDrafts(appsScriptUrl, true)}
+                    disabled={cloudSyncStatus.syncing}
+                    className="w-full py-2 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5"
+                  >
+                    🔄 刷新雲端團隊存檔
+                  </button>
+
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleExportProjectJson}
+                      className="flex-1 py-1.5 px-2 bg-[#f0e9df] hover:bg-[#e5dccf] text-[#7a5e48] text-[11px] font-bold rounded-lg transition-colors"
+                      title="下載 .json 存檔備份"
+                    >
+                      📤 匯出 .json
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => importFileRef.current?.click()}
+                      className="flex-1 py-1.5 px-2 bg-[#f0e9df] hover:bg-[#e5dccf] text-[#7a5e48] text-[11px] font-bold rounded-lg transition-colors"
+                      title="匯入 .json 存檔"
+                    >
+                      📥 匯入 .json
+                    </button>
+                    <input
+                      ref={importFileRef}
+                      type="file"
+                      accept=".json,application/json"
+                      className="hidden"
+                      onChange={handleImportProjectJson}
+                    />
                   </div>
                 </div>
 
-                {/* 拍課企劃三欄圖文（1:1 方形圖片） */}
-                <div className="space-y-5">
-                  <div>
-                    <h4 className="text-sm font-bold text-[#7a5e48]">🎬 1. 課程空間意象</h4>
-                    {renderHandoverGrid(packData.spaces)}
+                {/* 已存檔列表（一目了然所有人的存檔） */}
+                <div className="flex-1">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-bold text-stone-500">團隊存檔列表 ({savedDrafts.length})</span>
                   </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-[#7a5e48]">👤 2. 包裝老師風格與參考照片</h4>
-                    {renderHandoverGrid(packData.teachers)}
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-[#7a5e48]">🧺 3. 場景道具清單</h4>
-                    {renderHandoverGrid(packData.props)}
-                  </div>
-                </div>
 
-                {/* 底部提醒警語 */}
-                <div className="mt-6 pt-4 border-t border-[#EBE4D8] text-xs text-red-500 font-bold text-center">
-                  ⚠️ 備註說明：設計如需添購道具，需於拍課前 1~2 週下單。
+                  {savedDrafts.length === 0 ? (
+                    <div className="text-center py-8 px-3 bg-stone-50 rounded-xl border border-dashed border-stone-200 text-xs text-stone-400 leading-relaxed">
+                      目前雲端尚無存檔。<br/>填寫右側表單後點擊「儲存並同步雲端」，所有團隊成員打開網頁就能在這裡看到並接手調整！
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {savedDrafts.map((draft) => {
+                        const isSelected = draft.id === activeDraftId;
+                        const courseTitle = draft.formData?.courseItem || draft.formData?.teacherName || '未命名課程專案';
+                        const styleCombo = (draft.visionData?.tag1 && draft.visionData?.tag2)
+                          ? `${draft.visionData.tag1} × ${draft.visionData.tag2}`
+                          : '尚未定調風格';
+
+                        return (
+                          <div
+                            key={draft.id}
+                            onClick={() => handleLoadDraft(draft)}
+                            className={`p-3 rounded-xl border-2 cursor-pointer transition-all relative group ${
+                              isSelected
+                                ? 'border-[#9C795E] bg-[#FAF7F2] shadow-xs'
+                                : 'border-stone-100 hover:border-stone-300 bg-white'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1 mb-1">
+                              <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#382D25] text-white">
+                                👤 {draft.author || '未署名'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => handleDeleteDraft(e, draft.id)}
+                                className="text-stone-300 hover:text-red-500 text-sm font-bold px-1"
+                                title="刪除此存檔"
+                              >
+                                ×
+                              </button>
+                            </div>
+                            <div className="font-bold text-xs text-[#382D25] line-clamp-1 mb-1">
+                              {courseTitle}
+                            </div>
+                            <div className="text-[11px] text-[#9C795E] font-medium mb-1">
+                              🎨 {styleCombo}
+                            </div>
+                            <div className="text-[10px] text-stone-400">
+                              更新：{draft.updatedAt}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
-            </section>
-          </main>
+            )}
+          </aside>
+
+          {/* ===================================================================== */}
+          {/* 右側主作業區                                                           */}
+          {/* ===================================================================== */}
+          <div className="flex-1 pb-16 min-w-0">
+            {isSharedView && (
+              <div className="bg-[#9C795E] text-white text-center py-2.5 px-4 text-sm font-bold shadow-xs flex flex-wrap items-center justify-center gap-3">
+                <span>📩 已載入 PM 分享的交接單，可直接瀏覽圖文並複製所需文字</span>
+                <button
+                  type="button"
+                  onClick={handleSaveCurrentDraft}
+                  className="bg-white text-[#382D25] px-3 py-1 rounded-full text-xs font-bold hover:bg-stone-100"
+                >
+                  ☁️ 存入雲端團隊存檔庫
+                </button>
+              </div>
+            )}
+
+            {/* 頂部導航與標題區 */}
+            <header className="max-w-4xl mx-auto pt-8 pb-6 px-4 text-center">
+              <h1 className="text-2xl md:text-3xl font-black text-[#382D25] tracking-tight mb-2">
+                📝 視覺風格定位與拍課對接系統
+              </h1>
+              <p className="text-[#9C795E] text-sm md:text-base font-medium">
+                將發散的視覺想像，收斂為具體的設計語言與拍課企劃
+              </p>
+
+              {/* 資料庫狀態列 */}
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                <div className="inline-flex items-center text-xs font-bold px-3.5 py-1.5 bg-[#f0e9df] text-[#7a5e48] rounded-full">
+                  <span className={`w-2 h-2 rounded-full mr-2 ${dbStatus.loading ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'}`}></span>
+                  {dbStatus.loading
+                    ? '正在即時同步雲端課程資料庫...'
+                    : dbStatus.isLive
+                    ? `已即時連線試算表（共 ${coursesDatabase.length} 筆｜${dbStatus.lastSync} 更新）`
+                    : `已同步最新資料庫（${coursesDatabase.length} 筆完整標籤案例）`}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    fetchSheetData(sheetUrl, true);
+                    fetchCloudDrafts(appsScriptUrl, false);
+                  }}
+                  disabled={dbStatus.loading}
+                  className="inline-flex items-center text-xs font-bold px-3 py-1.5 bg-white hover:bg-stone-50 text-[#7a5e48] border border-[#EBE4D8] rounded-full shadow-xs transition-colors"
+                  title="立即從 Google 試算表抓取最新課程與存檔"
+                >
+                  🔄 立即重新同步
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowAllModal(true)}
+                  className="inline-flex items-center text-xs font-bold px-3.5 py-1.5 bg-white hover:bg-stone-50 text-[#382D25] border border-[#EBE4D8] rounded-full shadow-xs transition-colors"
+                >
+                  📚 瀏覽全部課程
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTempSheetUrl(sheetUrl);
+                    setTempScriptUrl(appsScriptUrl);
+                    setShowCsvModal(true);
+                  }}
+                  className="inline-flex items-center text-xs font-bold px-3 py-1.5 bg-white hover:bg-stone-50 text-stone-500 border border-[#EBE4D8] rounded-full shadow-xs transition-colors"
+                  title="設定或檢查試算表與 Apps Script 連結"
+                >
+                  ⚙️ 雲端連線設定
+                </button>
+              </div>
+            </header>
+
+            {/* 主內容區 */}
+            <main className="max-w-4xl mx-auto px-4 space-y-6">
+              {/* Step 1. 專案基本資料 */}
+              <section className="bg-white rounded-2xl shadow-xs border border-[#EBE4D8] p-6 md:p-8">
+                <h2 className="text-xl font-bold mb-6 pb-3 border-b-2 border-[#FAF7F2] text-[#382D25]">
+                  Step 1. 專案基本資料
+                </h2>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6">
+                  <div>
+                    <label className="block text-sm font-bold text-stone-600 mb-1.5">老師姓名 / 品牌名</label>
+                    <input
+                      type="text"
+                      placeholder="例如：何金源 / 璽甜．甜品工作室"
+                      className="w-full p-2.5 border border-stone-200 rounded-xl outline-none focus:ring-2 focus:ring-[#9C795E]"
+                      value={formData.teacherName}
+                      onChange={(e) => setFormData({ ...formData, teacherName: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-bold text-stone-600 mb-1.5">課程品項</label>
+                    <input
+                      type="text"
+                      placeholder="例如：中式麵點"
+                      className="w-full p-2.5 border border-stone-200 rounded-xl outline-none focus:ring-2 focus:ring-[#9C795E]"
+                      value={formData.courseItem}
+                      onChange={(e) => setFormData({ ...formData, courseItem: e.target.value })}
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-sm font-bold text-stone-600 mb-1.5">課程特色</label>
+                    <input
+                      type="text"
+                      placeholder="例如：超多特殊口味、知識點豐富"
+                      className="w-full p-2.5 border border-stone-200 rounded-xl outline-none focus:ring-2 focus:ring-[#9C795E]"
+                      value={formData.courseFeatures}
+                      onChange={(e) => setFormData({ ...formData, courseFeatures: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                {/* 競品或對標網址 */}
+                <div className="bg-[#FAF7F2] p-4 md:p-5 rounded-xl border border-[#EBE4D8]">
+                  <label className="block text-sm font-bold text-[#382D25] mb-3">🔍 競品或對標網址</label>
+                  {formData.competitors.map((comp, i) => (
+                    <div key={i} className="flex flex-col md:flex-row gap-2.5 mb-3">
+                      <input
+                        type="text"
+                        placeholder="貼上競品網址..."
+                        className="w-full md:w-1/3 p-2.5 text-sm bg-white border border-stone-200 rounded-xl outline-none focus:border-[#9C795E]"
+                        value={comp.url}
+                        onChange={(e) => updateCompetitor(i, 'url', e.target.value)}
+                      />
+                      <input
+                        type="text"
+                        placeholder="希望參考這家競品的哪些部分？(例如：喜歡他的版型、老師照片風格...)"
+                        className="w-full md:flex-1 p-2.5 text-sm bg-white border border-stone-200 rounded-xl outline-none focus:border-[#9C795E]"
+                        value={comp.note}
+                        onChange={(e) => updateCompetitor(i, 'note', e.target.value)}
+                      />
+                      {formData.competitors.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeCompetitor(i)}
+                          className="text-stone-400 hover:text-red-500 px-2.5 font-bold text-lg self-center"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={addCompetitor}
+                    className="text-xs font-bold text-[#7a5e48] hover:text-[#382D25] bg-white border border-[#EBE4D8] px-3 py-1.5 rounded-lg transition-colors"
+                  >
+                    + 新增一筆競品參考
+                  </button>
+                </div>
+              </section>
+
+              {/* Step 2. 視覺大方向收斂 */}
+              <section className="bg-white rounded-2xl shadow-xs border border-[#EBE4D8] p-6 md:p-8">
+                <h2 className="text-xl font-bold mb-6 pb-3 border-b-2 border-[#FAF7F2] text-[#382D25]">
+                  Step 2. 視覺大方向收斂
+                </h2>
+
+                {/* Q1：四項視覺吸引力 */}
+                <div className="mb-8">
+                  <p className="font-bold text-[#382D25] mb-3">Q1. 這堂課的視覺吸引力是什麼？</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                    {TAG1_OPTIONS.map((opt) => {
+                      const active = visionData.tag1 === opt.label;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => setVisionData({ ...visionData, tag1: opt.label })}
+                          className={`p-4 rounded-xl border-2 text-left transition-all ${
+                            active
+                              ? 'border-[#9C795E] bg-[#FAF7F2] shadow-xs'
+                              : 'border-stone-100 hover:border-stone-200 bg-white'
+                          }`}
+                        >
+                          <div className={`font-bold text-base ${active ? 'text-[#7a5e48]' : 'text-stone-700'}`}>
+                            {opt.label}
+                          </div>
+                          <div className="text-xs text-stone-500 mt-1.5 leading-relaxed">{opt.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Q2：五項視覺氛圍 */}
+                <div className="mb-6">
+                  <p className="font-bold text-[#382D25] mb-3">Q2. 希望頁面呈現哪種視覺氛圍？</p>
+                  <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                    {TAG2_OPTIONS.map((opt) => {
+                      const active = visionData.tag2 === opt.label;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => setVisionData({ ...visionData, tag2: opt.label })}
+                          className={`p-3.5 rounded-xl border-2 text-left transition-all ${
+                            active
+                              ? 'border-[#9C795E] bg-[#FAF7F2] shadow-xs'
+                              : 'border-stone-100 hover:border-stone-200 bg-white'
+                          }`}
+                        >
+                          <div className={`font-bold text-sm ${active ? 'text-[#7a5e48]' : 'text-stone-700'}`}>
+                            {opt.label}
+                          </div>
+                          <div className="text-xs text-stone-400 mt-1.5 leading-relaxed">{opt.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 即時風格對應結果（嚴格雙重條件） */}
+                {visionData.tag1 && visionData.tag2 && (
+                  <div className="mt-8 bg-[#FAF7F2] p-6 rounded-2xl border border-[#EBE4D8] animate-fade-in">
+                    <h3 className="text-[#7a5e48] font-black text-lg mb-3">🎯 即時風格對應結果</h3>
+                    <p className="font-bold text-stone-700 mb-5 flex flex-wrap items-center gap-2">
+                      <span>📍 系統判定平面風格：</span>
+                      <span className="bg-white text-[#382D25] px-3.5 py-1 rounded-lg border border-[#EBE4D8] shadow-xs">
+                        {selectedStyleName}
+                      </span>
+                    </p>
+
+                    <div className="border-t border-[#EBE4D8] pt-5">
+                      <div className="flex items-center justify-between mb-3">
+                        <p className="text-sm font-bold text-stone-700">📚 資料庫過往相似課程案例：</p>
+                        <span className="text-xs font-bold bg-[#EBE4D8] text-[#7a5e48] px-2.5 py-0.5 rounded-full">
+                          {matchedCourses.length} 筆相符
+                        </span>
+                      </div>
+
+                      {matchedCourses.length > 0 ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+                          {matchedCourses.map((c) => (
+                            <a
+                              key={c.id}
+                              href={c.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="group block bg-white rounded-xl overflow-hidden border border-stone-200 shadow-xs hover:shadow-md transition-all"
+                            >
+                              <div className="h-32 bg-stone-100 relative overflow-hidden">
+                                {c.image ? (
+                                  <img
+                                    src={c.image}
+                                    alt={c.title}
+                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                  />
+                                ) : (
+                                  <div className="flex items-center justify-center h-full text-xs text-stone-400">無封面圖</div>
+                                )}
+                                <span className="absolute top-2 right-2 text-[10px] font-bold bg-black/65 text-white px-2 py-0.5 rounded-md">
+                                  {c.platform}
+                                </span>
+                              </div>
+                              <div className="p-3">
+                                <p className="text-xs font-bold text-stone-800 line-clamp-2 mb-2 leading-snug">
+                                  {c.title}
+                                </p>
+                                <div className="flex gap-1.5 flex-wrap">
+                                  {c.tags.map((t) => (
+                                    <span key={t} className="text-[10px] font-bold bg-[#FAF7F2] text-[#9C795E] px-2 py-0.5 rounded">
+                                      #{t}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            </a>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="bg-white text-stone-500 text-sm p-5 rounded-xl border border-[#EBE4D8] text-center">
+                          目前資料庫尚無同時符合「{visionData.tag1}」與「{visionData.tag2}」的案例（若剛在試算表新增，可點擊頂部「🔄 立即重新同步」）。
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* Step 3. 拍課包裝企劃 */}
+              <section className="bg-white rounded-2xl shadow-xs border border-[#EBE4D8] p-6 md:p-8">
+                <h2 className="text-xl font-bold mb-2 text-[#382D25]">Step 3. 拍課包裝企劃</h2>
+                <p className="text-sm text-stone-500 mb-6 pb-3 border-b-2 border-[#FAF7F2]">
+                  請選擇拍攝光線並貼上參考圖片網址（若要雲端同步給團隊成員，建議貼上圖片網址；本機上傳截圖僅保留於本機與 PNG 匯出）。
+                </p>
+
+                {/* 光線選擇區 */}
+                <div className="mb-8 bg-[#FAF7F2]/60 p-5 rounded-2xl border border-[#EBE4D8]">
+                  <h3 className="font-bold text-[#382D25] text-base mb-3">☀️ 拍攝光線氛圍</h3>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {LIGHTING_OPTIONS.map((opt) => {
+                      const active = packData.lighting === opt.label;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => setPackData({ ...packData, lighting: opt.label })}
+                          className={`p-3.5 rounded-xl border-2 text-left transition-all ${
+                            active
+                              ? 'border-[#9C795E] bg-white shadow-xs'
+                              : 'border-stone-200/80 hover:border-stone-300 bg-white/70'
+                          }`}
+                        >
+                          <div className={`font-bold text-sm ${active ? 'text-[#7a5e48]' : 'text-stone-700'}`}>
+                            {opt.label}
+                          </div>
+                          <div className="text-xs text-stone-500 mt-1 leading-relaxed">{opt.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {renderDynamicGrid('1. 課程空間意象', 'spaces', '例如：繽紛的糖果實驗室、復古東方茶館...')}
+                {renderDynamicGrid('2. 包裝老師風格與參考照片', 'teachers', '例如：受媽媽們喜愛的帥氣老師...')}
+                {renderDynamicGrid('3. 場景道具清單', 'props', '例如：竹編蒸籠、木製粿印模具、馬卡龍色系背景紙...')}
+              </section>
+
+              {/* Step 4. 生成交接單 */}
+              <section className="bg-white rounded-2xl shadow-xs border border-[#EBE4D8] p-6 md:p-8">
+                <div className="text-center mb-6">
+                  <h2 className="text-xl font-bold mb-2 text-[#382D25]">Step 4. 生成交接單</h2>
+                  <p className="text-sm text-stone-500">
+                    所有資料填寫完畢後，可同步至雲端存檔庫、下載圖文長圖貼至 Slack，或複製交接網址 / 純文字交接單。
+                  </p>
+                </div>
+
+                {/* 操作按鈕群 */}
+                <div className="flex flex-wrap items-center justify-center gap-3 mb-8">
+                  <button
+                    type="button"
+                    onClick={handleSaveCurrentDraft}
+                    disabled={cloudSyncStatus.syncing}
+                    className="w-full sm:w-auto px-5 py-3.5 bg-[#7a5e48] hover:bg-[#614a38] text-white text-sm font-bold rounded-xl shadow-sm transition-all cursor-pointer"
+                  >
+                    ☁️ 儲存並同步雲端存檔庫
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadPng}
+                    disabled={isExportingPng}
+                    className="w-full sm:w-auto px-5 py-3.5 bg-[#382D25] hover:bg-[#2a211b] text-white text-sm font-bold rounded-xl shadow-sm transition-all cursor-pointer"
+                  >
+                    {isExportingPng ? '⏳ 正在產生圖文長圖...' : '🖼️ 下載圖文交接單 (PNG 長圖)'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCopyShareUrl}
+                    className="w-full sm:w-auto px-5 py-3.5 bg-[#9C795E] hover:bg-[#85654d] text-white text-sm font-bold rounded-xl shadow-sm transition-all cursor-pointer"
+                  >
+                    🔗 複製整頁交接網址
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCopyPlainText}
+                    className="w-full sm:w-auto px-5 py-3.5 bg-[#FAF7F2] hover:bg-[#f0e9df] text-[#382D25] border border-[#EBE4D8] text-sm font-bold rounded-xl transition-all cursor-pointer"
+                  >
+                    📋 一鍵複製純文字交接單
+                  </button>
+                </div>
+
+                {/* 即時圖文交接單預覽卡片 */}
+                <div
+                  ref={handoverCardRef}
+                  className="bg-white border-2 border-[#EBE4D8] rounded-2xl p-6 md:p-8 shadow-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#FAF7F2] pb-4 mb-5">
+                    <h3 className="text-lg md:text-xl font-black text-[#382D25]">
+                      📋 【Landing Page 設計與拍課交接單】
+                    </h3>
+                    <div className="flex items-center gap-2">
+                      {authorName && (
+                        <span className="text-xs font-bold text-stone-600 bg-stone-100 px-2.5 py-1 rounded-full">
+                          👤 {authorName}
+                        </span>
+                      )}
+                      <span className="text-xs font-bold text-[#9C795E] bg-[#FAF7F2] px-3 py-1 rounded-full">
+                        {formData.courseItem || '新開課程專案'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 基本資料摘要 */}
+                  <div className="mb-6">
+                    <div className="flex items-center justify-between mb-2">
+                      <h4 className="text-sm font-bold text-[#7a5e48]">📝 專案基本資料</h4>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopySectionText(
+                            `老師/品牌：${formData.teacherName}\n課程品項：${formData.courseItem}\n課程特色：${formData.courseFeatures}`,
+                            '基本資料'
+                          )
+                        }
+                        className="text-[11px] text-stone-400 hover:text-[#382D25] underline"
+                      >
+                        複製此區文字
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs bg-[#FAF7F2] p-4 rounded-xl">
+                      <div><span className="text-stone-400 font-bold">老師 / 品牌：</span>{formData.teacherName || '未填'}</div>
+                      <div><span className="text-stone-400 font-bold">課程品項：</span>{formData.courseItem || '未填'}</div>
+                      <div className="sm:col-span-2"><span className="text-stone-400 font-bold">課程特色：</span>{formData.courseFeatures || '未填'}</div>
+                    </div>
+
+                    {/* 競品列表 */}
+                    {formData.competitors.some(c => c.url || c.note) && (
+                      <div className="mt-3 text-xs bg-stone-50 p-3.5 rounded-xl border border-stone-100">
+                        <p className="font-bold text-stone-600 mb-1.5">🔍 競品或對標參考：</p>
+                        <ul className="space-y-1.5">
+                          {formData.competitors.filter(c => c.url || c.note).map((c, idx) => (
+                            <li key={idx} className="text-stone-700 break-all">
+                              <span className="font-bold text-[#9C795E] mr-1">{idx + 1}.</span>
+                              {c.url && (
+                                <a href={c.url} target="_blank" rel="noreferrer" className="text-blue-600 underline mr-2">
+                                  {c.url}
+                                </a>
+                              )}
+                              {c.note && <span>（參考重點：{c.note}）</span>}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 視覺定位 */}
+                  <div className="mb-6">
+                    <h4 className="text-sm font-bold text-[#7a5e48] mb-2">🎨 視覺大方向收斂</h4>
+                    <div className="flex flex-wrap gap-2 text-xs">
+                      <span className="bg-[#FAF7F2] border border-[#EBE4D8] px-3 py-1.5 rounded-lg font-bold">
+                        視覺吸引力：{visionData.tag1 || '未選'}
+                      </span>
+                      <span className="bg-[#FAF7F2] border border-[#EBE4D8] px-3 py-1.5 rounded-lg font-bold">
+                        頁面視覺氛圍：{visionData.tag2 || '未選'}
+                      </span>
+                      {selectedStyleName && (
+                        <span className="bg-[#382D25] text-white px-3 py-1.5 rounded-lg font-bold">
+                          風格定位：{selectedStyleName}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 拍課企劃光線與三欄圖文（1:1 方形圖片） */}
+                  <div className="space-y-5">
+                    <div>
+                      <h4 className="text-sm font-bold text-[#7a5e48] mb-2">☀️ 拍攝光線氛圍</h4>
+                      <span className="inline-block bg-[#FAF7F2] border border-[#EBE4D8] px-3.5 py-1.5 rounded-lg text-xs font-bold text-[#382D25]">
+                        {packData.lighting || '尚未選擇光線氛圍'}
+                      </span>
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-bold text-[#7a5e48]">🎬 1. 課程空間意象</h4>
+                      {renderHandoverGrid(packData.spaces)}
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-bold text-[#7a5e48]">👤 2. 包裝老師風格與參考照片</h4>
+                      {renderHandoverGrid(packData.teachers)}
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-bold text-[#7a5e48]">🧺 3. 場景道具清單</h4>
+                      {renderHandoverGrid(packData.props)}
+                    </div>
+                  </div>
+
+                  {/* 底部提醒警語 */}
+                  <div className="mt-6 pt-4 border-t border-[#EBE4D8] text-xs text-red-500 font-bold text-center">
+                    ⚠️ 備註說明：設計如需添購道具，需於拍課前 1~2 週下單。
+                  </div>
+                </div>
+              </section>
+            </main>
+          </div>
 
           {/* 彈窗：瀏覽全部課程 */}
           {showAllModal && (
@@ -996,7 +1663,7 @@
               <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
                 <div className="p-5 border-b border-stone-200 flex items-center justify-between bg-[#FAF7F2]">
                   <h3 className="font-black text-lg text-[#382D25]">
-                    📚 雲端課程資料庫總覽（共 {coursesDatabase.length} 筆）
+                    📚 課程資料庫總覽（共 {coursesDatabase.length} 筆）
                   </h3>
                   <button
                     type="button"
@@ -1038,21 +1705,51 @@
             </div>
           )}
 
-          {/* 彈窗：設定 Google 試算表 CSV 網址 */}
+          {/* 彈窗：設定與診斷雲端連線 */}
           {showCsvModal && (
             <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
               <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl">
-                <h3 className="font-black text-lg text-[#382D25] mb-2">⚙️ 設定 Google 試算表 CSV 網址</h3>
-                <p className="text-xs text-stone-500 mb-4 leading-relaxed">
-                  若您發布了新版試算表（例如 V4 資料庫），請將「檔案 &gt; 共用 &gt; 發布到網路 &gt; CSV」取得的網址貼在下方，系統會自動記憶在您的瀏覽器中。
-                </p>
-                <input
-                  type="text"
-                  placeholder="https://docs.google.com/spreadsheets/d/e/.../pub?output=csv"
-                  className="w-full p-2.5 text-xs border border-stone-200 rounded-xl outline-none focus:border-[#9C795E] mb-4"
-                  value={tempCsvUrl}
-                  onChange={(e) => setTempCsvUrl(e.target.value)}
-                />
+                <h3 className="font-black text-lg text-[#382D25] mb-3">⚙️ 雲端資料庫與團隊存檔 API 設定</h3>
+
+                <div className="space-y-4 mb-4">
+                  <div>
+                    <label className="block text-xs font-bold text-stone-600 mb-1">1. 課程視覺定位資料庫（Google 試算表網址）</label>
+                    <input
+                      type="text"
+                      placeholder="https://docs.google.com/spreadsheets/d/..."
+                      className="w-full p-2.5 text-xs border border-stone-200 rounded-xl outline-none focus:border-[#9C795E]"
+                      value={tempSheetUrl}
+                      onChange={(e) => setTempSheetUrl(e.target.value)}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-stone-600 mb-1">2. 團隊存檔同步 API（Google Apps Script `/exec` 網址）</label>
+                    <input
+                      type="text"
+                      placeholder="https://script.google.com/.../exec"
+                      className="w-full p-2.5 text-xs border border-stone-200 rounded-xl outline-none focus:border-[#9C795E]"
+                      value={tempScriptUrl}
+                      onChange={(e) => setTempScriptUrl(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                {/* 連線診斷資訊 */}
+                <div className="bg-[#FAF7F2] p-3.5 rounded-xl border border-[#EBE4D8] text-xs mb-4 space-y-1.5">
+                  <div className="font-bold text-[#7a5e48]">
+                    課程庫狀態：{dbStatus.isLive ? '🟢 已成功即時同步線上試算表' : '🟢 已載入最新同步資料（24 筆完整雙標籤案例）'}
+                  </div>
+                  <div className="font-bold text-[#7a5e48]">
+                    團隊存檔庫：{cloudSyncStatus.connected ? '🟢 已成功連線 Apps Script 雲端分頁' : '🟡 等待連線或受網域登入限制'}
+                  </div>
+                  {cloudSyncStatus.error && (
+                    <div className="text-[11px] text-amber-700 leading-relaxed pt-1">
+                      提示：{cloudSyncStatus.error}
+                    </div>
+                  )}
+                </div>
+
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
@@ -1064,14 +1761,17 @@
                   <button
                     type="button"
                     onClick={() => {
-                      localStorage.setItem('lp_custom_csv_url', tempCsvUrl.trim());
-                      setCsvUrl(tempCsvUrl.trim());
+                      localStorage.setItem('lp_custom_sheet_url', tempSheetUrl.trim());
+                      localStorage.setItem('lp_apps_script_url', tempScriptUrl.trim());
+                      setSheetUrl(tempSheetUrl.trim());
+                      setAppsScriptUrl(tempScriptUrl.trim());
                       setShowCsvModal(false);
-                      showToast('✅ 已更新資料庫來源並重新同步！');
+                      fetchSheetData(tempSheetUrl.trim(), true);
+                      fetchCloudDrafts(tempScriptUrl.trim(), true);
                     }}
                     className="px-4 py-2 text-xs font-bold bg-[#382D25] text-white rounded-lg"
                   >
-                    儲存並同步
+                    儲存並立即同步
                   </button>
                 </div>
               </div>
